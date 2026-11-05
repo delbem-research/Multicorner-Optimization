@@ -1,2 +1,8 @@
 # Multicorner-Optimization
-Multicorner algorithmic aproach for mapping Pareto Front and dealing with irregular frontiers
+Multicorner algorithmic approach for dealing with irregular frontiers.
+
+How it works:
+
+
+To do: 
+-Test the approch with reference vectors.
