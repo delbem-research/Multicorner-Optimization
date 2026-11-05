@@ -719,6 +719,8 @@ def executa(avaliar, n_obj, n_var, N, n_ger, seed=0, K=None, rho=0.1, p_aleatori
         # esses são avaliados) e o resto de pares sorteados de P, sem torneio.
         filhos_tabelas = gera_filhos(tabelas, direcoes, mu, rho, p_aleatorio, rng)
         filhos_tabelas = filhos_tabelas[rng.permutation(len(filhos_tabelas))[:n_filhos_tabelas]]
+
+        # O resto dos filhos (90%) vem de cruzamentos aleatórios entre os membros de P, sem torneio.
         i, j = rng.integers(0, len(P[0]), (2, N - len(filhos_tabelas)))
         filho, _ = sbx_crossover(P[0][i], P[0][j])
         filhos = np.vstack([filhos_tabelas, polynomial_mutation(filho)])
