@@ -728,8 +728,7 @@ def executa(avaliar, n_obj, n_var, N, n_ger, seed=0, K=None, rho=0.1, p_aleatori
         Q = (filhos, F_filhos, CV_filhos)
 
 
-        # As tabelas continuam se movendo (passos 2 e 3), sem liberação nem novas
-        # âncoras.
+        # As tabelas continuam se movendo (passos 2 e 3), sem  novas âncoras.
         candidatos = conjunto(*[(t.X, t.F, t.CV) for t in tabelas], P, Q)
         F_perm = np.array([p[0] for p in permanentes]) if permanentes else None
         atualiza_eixo(candidatos[1], candidatos[2])
