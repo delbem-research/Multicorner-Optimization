@@ -1,4 +1,4 @@
-# Multicorner-Optimization
+# TabelasCantos
 
 An evolutionary algorithm for many-objective optimization that searches for the **corners** of the Pareto front before spreading the population over it.
 
@@ -168,46 +168,19 @@ All objectives are normalized by the ideal point (the smallest value of each obj
 
 ## Computational cost
 
-The cost of each generation grows with the square of the population size, because of the dominance and angle matrices, as in NSGA-II and SPEA2. A phase-2 generation costs 3 to 5 times as much as a phase-1 generation.
+The cost of each generation grows with the square of the population size N, as in NSGA-II and SPEA2. Two steps dominate it:
 
-Notation: N is the population size, M the number of objectives, n the number of variables, K = 2M the number of peripheral tables, A the number of permanent anchors, and c the number of points a step works on.
+- **Finding the first front** for the normalization, which compares all pairs of points: O(N² M) per generation, with M objectives.
+- **The angular truncation** of phase 2, which builds the matrix of angles between points and removes them one at a time: O(N² log N) per generation in the worst case.
 
-### Cost of each component
+Phase 1 pays only the first; phase 2 pays both, so a phase-2 generation costs 3 to 5 times as much as a phase-1 generation. Memory is of order N².
 
-| Component | Where it runs | Time | Memory |
-| --- | --- | --- | --- |
-| First front, for the normalization (`primeira_frente`, called by `referencia`) | Every normalization | O(c² M) | O(c² M) booleans (pairwise comparison of all points) |
-| Full non-dominated sorting (`_frentes`) | Phase-2 selection | O(c² M) | O(c² M) booleans |
-| Removal of repeated points (`uniao`) | Every union of sets | O(c n log c) | O(c n) |
-| Choice of the new anchors (`escolhe_ancoras_com_memoria`) | Every `monta_tabelas` | O(c (K + A) M) | O(c (K + A)) |
-| Scores and sorting for the K + 1 tables (`monta_tabelas`) | Every `monta_tabelas` | O(K c M + K c log c) | O(c) per table |
-| Offspring (`gera_filhos`, SBX, mutation) | Every generation | O(N n) | O(N n) |
-| Convergence test (phase 1) | Every phase-1 generation | O(K M) | O(K) per window entry |
-| Update of the permanent anchors (phase 2) | Every phase-2 generation | O(A c M) | O(c) |
-| Angular truncation (`truncamento_knn_angular`) | Phase-2 selection | O(g² M) to build the angle matrix, plus O(k g log g + k g) per removal; at most O(g² log g) in total | O(g²) floats |
-| Re-estimation of the central axis | 10 times per run | O(c² M) each | O(c² M) |
+Measured on DTLZ2 with 200 generations, on a single core (absolute times depend on the machine):
 
-In the truncation, g is the size of the group being truncated and k = 3 the number of neighbors. Each removal sorts the remaining candidates by their neighbor distances and recomputes the neighbor lists only of the points that had the removed point among their k nearest neighbors, so the full angle matrix is never recomputed.
-
-### Cost of each generation
-
-- **Phase 1.** The steps work on c ≈ 2N points (the tables plus N offspring). There are two normalizations per generation (in `monta_tabelas` and in `situacao_das_tabelas`), so the cost is O(N² M), dominated by the first-front computation.
-- **Phase 2.** The tables are rebuilt from up to 3N points (tables, population and offspring), the anchor update normalizes another set of about 3N points, and the selection sorts and truncates about 2N points. The cost is O(N² (M + log N)), with larger constants than phase 1.
-
-For a whole run, the cost is O(n_ger · N² (M + log N)), plus the N · (n_ger + 1) evaluations of the problem.
-
-### Measured times
-
-Measured on DTLZ2 with n = M + 9 variables and 200 generations, on a single core in Python with NumPy. Absolute times depend on the machine; the ratios are the useful part.
-
-| M | N | Phase 1 (ms per generation) | Phase 2 (ms per generation) | Total (200 generations) |
+| Objectives | N | Phase 1 (ms per generation) | Phase 2 (ms per generation) | Total |
 | --- | --- | --- | --- | --- |
 | 3 | 91 | 3.9 | 10.5 | 1.2 s |
 | 5 | 210 | 8.8 | 45.3 | 3.9 s |
 | 10 | 275 | 17.0 | 80.8 | 7.3 s |
 
-In a profile of these runs, the two largest shares of the total time are the first-front computation inside `referencia` (23% to 37%) and the angular truncation (22% to 29%), which runs only in phase 2. Phase 2 has about 30% of the generations but takes more than half of the time. Evaluating DTLZ2 itself takes a negligible share; on expensive real-world problems, the evaluations dominate instead.
-
-### Memory
-
-The largest arrays are the pairwise dominance comparisons, with c × c × M booleans, and the angle matrix of the truncation, with g × g floats. With M = 10 and N = 275, they reach about 7 MB and 2.5 MB, respectively.
+On expensive real-world problems, the evaluations of the problem dominate instead.
