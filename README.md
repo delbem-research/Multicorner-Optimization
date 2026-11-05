@@ -1,4 +1,4 @@
-# TabelasCantos
+# Multicorner-Optimization
 
 An evolutionary algorithm for many-objective optimization that searches for the **corners** of the Pareto front before spreading the population over it.
 
