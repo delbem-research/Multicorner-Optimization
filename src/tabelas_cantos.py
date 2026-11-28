@@ -1,22 +1,75 @@
 """TabelasCantos: busca dos cantos da fronteira de Pareto por tabelas adaptativas.
 
+IDEIA
+-----
 Um canto é um ponto não-dominado cujo ângulo ao eixo central da fronteira é um máximo
-local. O algoritmo tem duas fases.
+local: nenhum vizinho está mais afastado do eixo do que ele. O algoritmo procura esses
+pontos primeiro (fase 1) e só depois espalha a população pela fronteira (fase 2).
 
-Fase 1 (até frac_fase1 do orçamento): K + 1 tabelas seguem direções. A cada geração,
-cada tabela gera filhos, troca a sua direção pela do candidato mais periférico da sua
-célula e guarda os melhores pontos nessa direção. Uma tabela que para de progredir por
-JANELA gerações fixa o seu melhor ponto como âncora permanente e é liberada para
-procurar outra região.
+COMO LER ESTE ARQUIVO
+---------------------
+O ponto de entrada é executa(), que chama quatro etapas, em ordem:
 
-Fase 2 (até o fim do orçamento): a população é espalhada pela fronteira, com seleção
-por frentes e truncamento por vizinhos em ângulo; as âncoras são protegidas.
+    inicializa()  ->  fase1()  ->  transicao()  ->  fase2()
 
-Ponto de entrada: executa(). Uso e parâmetros estão no README.
+Cada etapa é um método da classe _Execucao, e cada passo de uma geração tem o seu
+próprio método (passo1_..., passo2_e_3_..., passo4_...). Acima da classe ficam as
+funções que eles usam, na ordem em que aparecem no algoritmo: operadores genéticos,
+frentes de dominância, geometria, escolha das âncoras e montagem das tabelas (fase 1),
+seleção dos sobreviventes (fase 2).
 
-Convenções: as variáveis de decisão ficam em [0, 1]; F são os objetivos (todos
-minimizados), uma linha por ponto; CV é a violação de restrição (CV <= 0 é factível);
-F_transladado = (F - ideal) / escala.
+UMA GERAÇÃO DA FASE 1
+---------------------
+    tabelas (K + 1 grupos de mu pontos; cada grupo segue uma direção)
+        |  passo 1: cada tabela gera mu filhos             -> gera_filhos
+        v
+    candidatos = membros das tabelas + filhos
+        |  passo 2: o eixo é reestimado (a cada 10% do orçamento) e cada tabela
+        |           escolhe a sua nova direção             -> monta_tabelas
+        |  passo 3: cada tabela guarda os mu melhores nela -> monta_tabelas
+        v
+    novas tabelas
+        |  passo 4: a tabela que estagnou fixa uma âncora permanente e é liberada
+        v
+
+FÓRMULAS (F~ = objetivos normalizados; theta = ângulo; e = eixo central)
+------------------------------------------------------------------------
+Normalização      F~ = (F - ideal) / escala
+                  ideal  = menor valor de cada objetivo entre os factíveis
+                  escala = maior valor de cada objetivo na 1ª frente, menos o ideal
+
+Ângulos           theta(u, v) = arccos(u . v),               u e v de comprimento 1
+                  theta_j     = arccos(F~_j . e / ||F~_j||)  ângulo do ponto j ao eixo
+
+Eixo central      inicial:     c = max(média(F~), 1e-6),            e = c / ||c||
+                  reestimado:  m = média(F~ das extremidades),      e = max(m, 1e-6) / ||.||
+                  extremidades = melhor ponto de cada tabela periférica + âncoras
+                  permanentes
+
+Nota              g(F~ | w) = max_i (F~_i / w_i) + rho * soma_i F~_i        (menor é melhor)
+(Tchebycheff      infactível: g = 1e12 + CV
+aumentada)
+
+Direções          w_0 = e (tabela central);  w_k = max(F~_ancora_k / ||F~_ancora_k||, 1e-6)
+
+Célula            celula(j) = argmin_k theta(F~_j, w_k da geração anterior)
+
+Âncora            presa:  maximiza soma(j) = theta_j + soma_p theta(j, p) + soma_a theta(j, a)
+                          dentro da própria célula (p: permanentes; a: já escolhidas)
+                  livre:  maximiza theta_j + min(theta(j, p), theta(j, a)), entre todos
+
+Convergência      angulo_subiu  = recorde - recorde_antigo > TOLERANCIA * |recorde_antigo|
+(janela de        nota_melhorou = g_antiga - g_atual       > TOLERANCIA * |g_antiga|
+JANELA gerações)  fixa a âncora se nenhuma das duas for verdadeira
+
+Truncamento       sai o ponto não protegido de menor vetor (d1, d2, d3), em ordem
+(fase 2)          lexicográfica; d_i = ângulo ao i-ésimo vizinho mais próximo
+
+CONVENÇÕES
+----------
+As variáveis de decisão ficam em [0, 1]; F são os objetivos (todos minimizados), uma
+linha por ponto; CV é a violação de restrição (CV <= 0 é factível). Uso e parâmetros
+estão no README.
 """
 from collections import namedtuple
 
@@ -143,7 +196,7 @@ def unitarios(V):
 
 def angulos(U, V):
     """Ângulos, em radianos, entre as linhas de U e as de V, que devem ser vetores
-    unitários.
+    unitários: theta(u, v) = arccos(u . v).
     """
     return np.arccos(np.clip(U @ V.T, -1, 1))
 
@@ -540,6 +593,307 @@ def selecao_por_angulo(F_normalizado, iniciais, n):
 # ======================================================================================
 
 
+class _Execucao:
+    """Estado e etapas de uma execução do TabelasCantos.
+
+    Atributos principais, em ordem de aparição no algoritmo:
+
+    eixo, proxima_atualizacao   eixo central e a próxima avaliação em que ele é
+                                reestimado.
+    direcoes, tabelas           as K + 1 direções (a 0 é o eixo) e as K + 1 tabelas.
+    normalizacao                (ideal, escala) da última geração da fase 1.
+    historico[k]                janela de (recordista, recorde) da tabela periférica k.
+    permanentes                 âncoras fixadas, como (F, CV, X).
+    direcoes_permanentes        a direção fixa de cada âncora permanente.
+    livres                      tabelas liberadas na geração anterior.
+    P                           população principal da fase 2, como (X, F, CV).
+
+    O uso normal é por executa(), que chama as etapas em ordem.
+    """
+
+    def __init__(self, avaliar, n_obj, n_var, N, n_ger, seed, K, rho, p_aleatorio,
+                 frac_fase1, frac_tabelas, intervalo_eixo, callback):
+        self.avaliar = avaliar
+        self.n_obj, self.n_var, self.N = n_obj, n_var, N
+        self.rho, self.p_aleatorio = rho, p_aleatorio
+        self.frac_fase1, self.frac_tabelas = frac_fase1, frac_tabelas
+        self.intervalo_eixo = intervalo_eixo
+        self.callback = callback
+
+        # rng sorteia o que é do algoritmo; np.random alimenta os operadores genéticos.
+        # A mesma semente reproduz a mesma execução.
+        self.rng = np.random.default_rng(seed)
+        np.random.seed(seed)
+
+        # K + 1 tabelas de mu pontos: a população da fase 1 pode ficar um pouco abaixo
+        # de N. O orçamento é contado em avaliações.
+        self.K = 2 * n_obj if K is None else int(K)
+        self.n_tabelas = self.K + 1
+        self.mu = max(2, N // self.n_tabelas)
+        self.orcamento = N * (n_ger + 1)
+        self.avaliacoes = 0
+
+        self.eixo = self.proxima_atualizacao = None
+        self.direcoes = self.tabelas = self.normalizacao = self.historico = None
+        self.permanentes, self.direcoes_permanentes, self.livres = [], [], set()
+        self.fim_fase1 = self.n_permanentes_antes = None
+        self.P = self.n_filhos_tabelas = None
+
+    # ----------------------------------------------------------------------------------
+    # Utilidades
+    # ----------------------------------------------------------------------------------
+
+    def avalia(self, X):
+        """Toda avaliação passa por aqui, para contar o orçamento gasto."""
+        F, CV = self.avaliar(X)
+        self.avaliacoes += len(X)
+        return np.asarray(F, float), np.asarray(CV, float).reshape(-1)
+
+    def membros_das_tabelas(self):
+        """Os membros de todas as tabelas, como uma lista de conjuntos (X, F, CV)."""
+        return [(t.X, t.F, t.CV) for t in self.tabelas]
+
+    def objetivos_das_permanentes(self):
+        """Objetivos das âncoras permanentes, ou None se ainda não há nenhuma."""
+        return np.array([p[0] for p in self.permanentes]) if self.permanentes else None
+
+    def permanentes_como_conjunto(self):
+        """Âncoras permanentes no formato (X, F, CV)."""
+        if not self.permanentes:
+            return (np.empty((0, self.n_var)), np.empty((0, self.n_obj)), np.empty(0))
+        return (np.array([p[2] for p in self.permanentes]), np.array([p[0] for p in self.permanentes]),
+                np.array([p[1] for p in self.permanentes]))
+
+    @staticmethod
+    def conjunto(*partes):
+        """União que ignora conjuntos vazios."""
+        return uniao(*[p for p in partes if len(p[0])])
+
+    def atualiza_eixo(self, F_atual, CV_atual):
+        """A cada intervalo_eixo do orçamento, o eixo vira a direção da média das
+        extremidades: o melhor ponto de cada tabela periférica e as âncoras permanentes.
+        """
+        if self.avaliacoes >= self.proxima_atualizacao:
+            extremidades = [t.F[0] for t in self.tabelas[1:]] + [p[0] for p in self.permanentes]
+            self.eixo = eixo_pelas_extremidades(np.array(extremidades), F_atual, CV_atual)
+            # O laço cobre o caso de uma geração atravessar mais de um intervalo.
+            while self.proxima_atualizacao <= self.avaliacoes:
+                self.proxima_atualizacao += self.intervalo_eixo * self.orcamento
+
+    # ----------------------------------------------------------------------------------
+    # Inicialização
+    # ----------------------------------------------------------------------------------
+
+    def inicializa(self):
+        """Sorteia a população, define o eixo pelo centroide e monta as primeiras tabelas.
+
+        O eixo inicial é a direção do centroide de todos os pontos normalizados,
+        factíveis ou não: c = max(média(F~), 1e-6), e = c / ||c||. O piso evita
+        componente nula ou negativa.
+        """
+        # População inicial uniforme em [0, 1]^n.
+        X = self.rng.random((self.n_tabelas * self.mu, self.n_var))
+        F, CV = self.avalia(X)
+        ideal_inicial, escala_inicial = referencia(F, CV)
+        centroide = np.maximum(((F - ideal_inicial) / escala_inicial).mean(axis=0), 1e-6)
+        self.eixo = centroide / np.linalg.norm(centroide)
+        self.proxima_atualizacao = self.intervalo_eixo * self.orcamento
+
+        # Primeiras tabelas: sem memória, todas as âncoras saem da escolha gulosa.
+        self.direcoes, self.tabelas = monta_tabelas(X, F, CV, self.K, self.mu, self.rho, eixo=self.eixo)
+        angulo_ao_centro, melhor_ponto, self.normalizacao = situacao_das_tabelas(self.tabelas, eixo=self.direcoes[0])
+        # historico[k]: um par (recordista, recorde) por geração da tabela k.
+        self.historico = [[(melhor_ponto[k], angulo_ao_centro[k])] for k in range(self.K)]
+
+    # ----------------------------------------------------------------------------------
+    # Fase 1: busca de cantos, até frac_fase1 do orçamento
+    # ----------------------------------------------------------------------------------
+
+    def fase1(self):
+        """Repete os quatro passos enquanto a próxima geração couber em frac_fase1.
+
+        Cada geração custa (K + 1) * mu avaliações.
+        """
+        while self.avaliacoes + self.n_tabelas * self.mu <= self.frac_fase1 * self.orcamento:
+            candidatos = self.passo1_filhos_das_tabelas()
+            self.passo2_e_3_novas_tabelas(candidatos)
+            self.passo4_testa_convergencia()
+            # Registro da geração, usado pelo wrapper do moeabench.
+            if self.callback is not None:
+                self.callback(*uniao(*self.membros_das_tabelas()))
+        self.fim_fase1 = self.avaliacoes
+
+    def passo1_filhos_das_tabelas(self):
+        """Passo 1: cada tabela gera mu filhos. Os candidatos são os membros mais os
+        filhos, sem repetições.
+        """
+        filhos = gera_filhos(self.tabelas, self.direcoes, self.mu, self.rho, self.p_aleatorio,
+                             self.rng, normalizacao=self.normalizacao)
+        F_filhos, CV_filhos = self.avalia(filhos)
+        return uniao(*self.membros_das_tabelas(), (filhos, F_filhos, CV_filhos))
+
+    def passo2_e_3_novas_tabelas(self, candidatos):
+        """Passos 2 e 3: eixo (se for a hora), novas direções e novos membros.
+
+        As âncoras permanentes repelem as escolhas; as tabelas livres escolhem sem
+        célula. Depois da montagem, nenhuma tabela está mais livre.
+        """
+        F_perm = self.objetivos_das_permanentes()
+        self.atualiza_eixo(candidatos[1], candidatos[2])
+        self.direcoes, self.tabelas = monta_tabelas(
+            *candidatos, self.K, self.mu, self.rho, direcoes_antigas=unitarios(self.direcoes[1:]),
+            livres=self.livres, F_permanentes=F_perm, eixo=self.eixo)
+        self.livres = set()
+
+    def passo4_testa_convergencia(self):
+        """Passo 4: teste de convergência de cada tabela periférica.
+
+        O histórico de cada tabela é uma janela deslizante de JANELA gerações. Quando
+        nem o recorde de ângulo nem a nota do recordista melhoraram mais que TOLERANCIA
+        nessa janela, o recordista vira âncora permanente e a tabela é liberada.
+        """
+        angulo_ao_centro, melhor_ponto, self.normalizacao = situacao_das_tabelas(
+            self.tabelas, eixo=self.direcoes[0])
+        normalizacao, rho = self.normalizacao, self.rho
+        for k in range(self.K):
+            w = self.direcoes[k + 1]
+            # Tabela liberada na geração passada: recomeça o histórico, sem teste.
+            if not self.historico[k]:
+                self.historico[k] = [(melhor_ponto[k], angulo_ao_centro[k])]
+                continue
+            # Recorde: o maior ângulo já alcançado (máximo acumulado). Recordista: o
+            # melhor ponto pela nota, comparado com a normalização e a direção atuais.
+            recordista_anterior, recorde_anterior = self.historico[k][-1]
+            recorde = max(angulo_ao_centro[k], recorde_anterior)
+            atual = melhor_ponto[k]
+            recordista = atual if nota_do_ponto(atual, w, normalizacao, rho) <= nota_do_ponto(recordista_anterior, w, normalizacao, rho) else recordista_anterior
+            self.historico[k].append((recordista, recorde))
+            # Com mais de JANELA entradas, compara com o estado de JANELA gerações atrás.
+            if len(self.historico[k]) > JANELA:
+                recordista_antigo, recorde_antigo = self.historico[k].pop(0)
+                angulo_subiu = recorde - recorde_antigo > TOLERANCIA * abs(recorde_antigo)
+                # As duas notas são recalculadas com a normalização e a direção atuais:
+                # a escala muda a cada geração, e só assim a comparação é justa.
+                nota_antiga = nota_do_ponto(recordista_antigo, w, normalizacao, rho)
+                nota_melhorou = nota_antiga - nota_do_ponto(recordista, w, normalizacao, rho) > TOLERANCIA * abs(nota_antiga)
+                # Nem o ângulo subiu nem a nota melhorou: o recordista vira âncora
+                # permanente, com direção fixa, e a tabela é liberada para outra região.
+                if not (angulo_subiu or nota_melhorou):
+                    self.permanentes.append(recordista)
+                    ideal_n, escala_n = normalizacao
+                    self.direcoes_permanentes.append(np.maximum(unitarios(np.maximum((recordista[0][None] - ideal_n) / escala_n, 0))[0], 1e-6))
+                    self.historico[k] = []
+                    self.livres.add(k)
+
+    # ----------------------------------------------------------------------------------
+    # Transição
+    # ----------------------------------------------------------------------------------
+
+    def transicao(self):
+        """Só passam para a fase 2 as âncoras permanentes não-dominadas pelas tabelas ou
+        por outras âncoras: uma âncora fixada cedo pode ser superada depois por um ponto
+        das tabelas na mesma região. A população principal da fase 2 começa como as
+        tabelas mais as âncoras que sobraram.
+        """
+        self.n_permanentes_antes = len(self.permanentes)
+        if self.permanentes:
+            F_todos = np.vstack([np.array([p[0] for p in self.permanentes])] + [t.F for t in self.tabelas])
+            CV_todos = np.concatenate([np.array([p[1] for p in self.permanentes])] + [t.CV for t in self.tabelas])
+            na_frente = primeira_frente(F_todos, CV_todos)[:len(self.permanentes)]
+            self.permanentes = [p for p, ok in zip(self.permanentes, na_frente) if ok]
+            self.direcoes_permanentes = [w for w, ok in zip(self.direcoes_permanentes, na_frente) if ok]
+
+        # População principal inicial: as tabelas e as âncoras permanentes.
+        self.P = self.conjunto(*self.membros_das_tabelas(), self.permanentes_como_conjunto())
+        self.n_filhos_tabelas = int(round(self.frac_tabelas * self.N))
+
+    # ----------------------------------------------------------------------------------
+    # Fase 2: distribuição, até o fim do orçamento
+    # ----------------------------------------------------------------------------------
+
+    def fase2(self):
+        """Espalha a população pela fronteira, protegendo as âncoras.
+
+        Cada geração custa N avaliações. As tabelas continuam se movendo (passos 2 e 3
+        da fase 1), sem liberação e sem novas âncoras.
+        """
+        while self.avaliacoes + self.N <= self.orcamento:
+            Q = self.fase2_filhos()
+            self.fase2_atualiza_tabelas(Q)
+            self.fase2_atualiza_permanentes(Q)
+            self.fase2_seleciona_sobreviventes(Q)
+            if self.callback is not None:
+                self.callback(*self.P)
+
+    def fase2_filhos(self):
+        """Filhos: frac_tabelas * N deles sorteados entre os que as tabelas produzem (só
+        esses são avaliados) e o resto de pares sorteados de P, sem torneio.
+        """
+        filhos_tabelas = gera_filhos(self.tabelas, self.direcoes, self.mu, self.rho, self.p_aleatorio, self.rng)
+        filhos_tabelas = filhos_tabelas[self.rng.permutation(len(filhos_tabelas))[:self.n_filhos_tabelas]]
+
+        # O resto dos filhos (90%) vem de cruzamentos aleatórios entre os membros de P,
+        # sem torneio.
+        i, j = self.rng.integers(0, len(self.P[0]), (2, self.N - len(filhos_tabelas)))
+        filho, _ = sbx_crossover(self.P[0][i], self.P[0][j])
+        filhos = np.vstack([filhos_tabelas, polynomial_mutation(filho)])
+        F_filhos, CV_filhos = self.avalia(filhos)
+        return (filhos, F_filhos, CV_filhos)
+
+    def fase2_atualiza_tabelas(self, Q):
+        """As tabelas continuam se movendo (passos 2 e 3), sem novas âncoras."""
+        candidatos = self.conjunto(*self.membros_das_tabelas(), self.P, Q)
+        F_perm = self.objetivos_das_permanentes()
+        self.atualiza_eixo(candidatos[1], candidatos[2])
+        self.direcoes, self.tabelas = monta_tabelas(
+            *candidatos, self.K, self.mu, self.rho, direcoes_antigas=unitarios(self.direcoes[1:]),
+            livres=set(), F_permanentes=F_perm, eixo=self.eixo)
+
+    def fase2_atualiza_permanentes(self, Q):
+        """Cada âncora permanente só é trocada por um ponto com nota estritamente menor
+        na sua direção fixa. Um ponto que a domina sempre tem nota menor.
+        """
+        R = self.conjunto(self.P, Q, *self.membros_das_tabelas(), self.permanentes_como_conjunto())
+        ideal, escala = referencia(R[1], R[2])
+        R_normalizado = (R[1] - ideal) / escala
+        for p in range(len(self.permanentes)):
+            w = self.direcoes_permanentes[p]
+            notas_R = nota(R_normalizado, R[2], w, self.rho)
+            melhor = int(np.argmin(notas_R))
+            F_p, CV_p, X_p = self.permanentes[p]
+            if notas_R[melhor] < nota((F_p[None] - ideal) / escala, np.array([CV_p]), w, self.rho)[0]:
+                self.permanentes[p] = (R[1][melhor], R[2][melhor], R[0][melhor])
+
+    def fase2_seleciona_sobreviventes(self, Q):
+        """Seleção dos N sobreviventes: o melhor ponto de cada tabela e as âncoras
+        permanentes são protegidos.
+        """
+        melhores_tabelas = (np.array([t.X[0] for t in self.tabelas[1:]]), np.array([t.F[0] for t in self.tabelas[1:]]),
+                            np.array([t.CV[0] for t in self.tabelas[1:]]))
+        S = self.conjunto(self.P, Q, melhores_tabelas, self.permanentes_como_conjunto())
+        # Índices, em S, dos pontos protegidos, encontrados pelas variáveis.
+        posicao = {S[0][k].tobytes(): k for k in range(len(S[0]))}
+        ancoras = [posicao[x.tobytes()] for x in melhores_tabelas[0]] + [posicao[p[2].tobytes()] for p in self.permanentes]
+        ancoras = list(dict.fromkeys(ancoras))
+        escolhidos = np.array(selecao_por_frentes(S[1], S[2], ancoras, self.N))
+        self.P = (S[0][escolhidos], S[1][escolhidos], S[2][escolhidos])
+
+    # ----------------------------------------------------------------------------------
+    # Saída
+    # ----------------------------------------------------------------------------------
+
+    def resultado(self):
+        """População final e o dicionário info."""
+        perifericas = self.tabelas[1:]
+        info = dict(ancoras_X=np.array([t.X[0] for t in perifericas]),
+                    ancoras_F=np.array([t.F[0] for t in perifericas]),
+                    permanentes_X=np.array([p[2] for p in self.permanentes]) if self.permanentes else np.empty((0, self.n_var)),
+                    permanentes_F=np.array([p[0] for p in self.permanentes]) if self.permanentes else np.empty((0, self.n_obj)),
+                    fim_fase1=self.fim_fase1, permanentes_descartadas=self.n_permanentes_antes - len(self.permanentes),
+                    avaliacoes=self.avaliacoes, K=self.K)
+        return self.P[0], self.P[1], self.P[2], info
+
+
 def executa(avaliar, n_obj, n_var, N, n_ger, seed=0, K=None, rho=0.1, p_aleatorio=0.1,
             frac_fase1=0.7, frac_tabelas=0.1, intervalo_eixo=0.1, callback=None):
     """Executa o TabelasCantos.
@@ -558,225 +912,10 @@ def executa(avaliar, n_obj, n_var, N, n_ger, seed=0, K=None, rho=0.1, p_aleatori
     permanentes, o fim da fase 1, as âncoras descartadas na transição, as avaliações
     gastas e K.
     """
-    # ----------------------------------------------------------------------------------
-    # Inicialização
-    # ----------------------------------------------------------------------------------
-
-    # rng sorteia o que é do algoritmo; np.random alimenta os operadores genéticos. A
-    # mesma semente reproduz a mesma execução.
-    rng = np.random.default_rng(seed)
-    np.random.seed(seed)
-    # K + 1 tabelas de mu pontos: a população da fase 1 pode ficar um pouco abaixo de N.
-    K = 2 * n_obj if K is None else int(K)
-    n_tabelas = K + 1
-    mu = max(2, N // n_tabelas)
-    orcamento = N * (n_ger + 1)
-    avaliacoes = 0
-
-    # Toda avaliação passa por aqui, para contar o orçamento gasto.
-    def avalia(X):
-        nonlocal avaliacoes
-        F, CV = avaliar(X)
-        avaliacoes += len(X)
-        return np.asarray(F, float), np.asarray(CV, float).reshape(-1)
-
-
-    # População inicial uniforme em [0, 1]^n.
-    X = rng.random((n_tabelas * mu, n_var))
-    F, CV = avalia(X)
-    # Eixo central inicial: a direção do centroide de todos os pontos normalizados,
-    # factíveis ou não. O piso de 1e-6 evita componente nula ou negativa.
-    ideal_inicial, escala_inicial = referencia(F, CV)
-    centroide = np.maximum(((F - ideal_inicial) / escala_inicial).mean(axis=0), 1e-6)
-    eixo = centroide / np.linalg.norm(centroide)
-    proxima_atualizacao = intervalo_eixo * orcamento
-
-    # A cada intervalo_eixo do orçamento, o eixo vira a direção da média das
-    # extremidades: o melhor ponto de cada tabela periférica e as âncoras permanentes.
-    def atualiza_eixo(F_atual, CV_atual):
-        nonlocal eixo, proxima_atualizacao
-        if avaliacoes >= proxima_atualizacao:
-            extremidades = [t.F[0] for t in tabelas[1:]] + [p[0] for p in permanentes]
-            eixo = eixo_pelas_extremidades(np.array(extremidades), F_atual, CV_atual)
-            # O laço cobre o caso de uma geração atravessar mais de um intervalo.
-            while proxima_atualizacao <= avaliacoes:
-                proxima_atualizacao += intervalo_eixo * orcamento
-    # Primeiras tabelas: sem memória, todas as âncoras saem da escolha gulosa.
-    direcoes, tabelas = monta_tabelas(X, F, CV, K, mu, rho, eixo=eixo)
-    angulo_ao_centro, melhor_ponto, normalizacao = situacao_das_tabelas(tabelas, eixo=direcoes[0])
-    # historico[k]: um par (recordista, recorde) por geração da tabela k.
-    historico = [[(melhor_ponto[k], angulo_ao_centro[k])] for k in range(K)]
-    # permanentes: âncoras fixadas, como (F, CV, X). livres: tabelas liberadas na
-    # geração passada. direcoes_permanentes: a direção fixa de cada âncora permanente.
-    permanentes = []
-    livres = set()
-    direcoes_permanentes = []
-
-
-    # ----------------------------------------------------------------------------------
-    # Fase 1: busca de cantos, até frac_fase1 do orçamento
-    # ----------------------------------------------------------------------------------
-
-    # Cada geração custa (K + 1) * mu avaliações; o laço para antes de passar de
-    # frac_fase1 do orçamento.
-    while avaliacoes + n_tabelas * mu <= frac_fase1 * orcamento:
-
-
-        # Passo 1: filhos das tabelas. Os candidatos são os membros mais os filhos, sem
-        # repetições.
-        filhos = gera_filhos(tabelas, direcoes, mu, rho, p_aleatorio, rng, normalizacao=normalizacao)
-        F_filhos, CV_filhos = avalia(filhos)
-        candidatos = uniao(*[(t.X, t.F, t.CV) for t in tabelas], (filhos, F_filhos, CV_filhos))
-
-
-        # Passos 2 e 3: eixo (se for a hora), novas direções e novos membros. As âncoras
-        # permanentes repelem; as tabelas livres escolhem sem célula.
-        F_perm = np.array([p[0] for p in permanentes]) if permanentes else None
-        atualiza_eixo(candidatos[1], candidatos[2])
-        direcoes, tabelas = monta_tabelas(*candidatos, K, mu, rho, direcoes_antigas=unitarios(direcoes[1:]),
-                                          livres=livres, F_permanentes=F_perm, eixo=eixo)
-        livres = set()
-
-
-        # Passo 4: teste de convergência de cada tabela periférica.
-        angulo_ao_centro, melhor_ponto, normalizacao = situacao_das_tabelas(tabelas, eixo=direcoes[0])
-        for k in range(K):
-            w = direcoes[k + 1]
-            # Tabela liberada na geração passada: recomeça o histórico, sem teste.
-            if not historico[k]:
-                historico[k] = [(melhor_ponto[k], angulo_ao_centro[k])]
-                continue
-            # Recorde: o maior ângulo já alcançado (máximo acumulado). Recordista: o
-            # melhor ponto pela nota, comparado com a normalização e a direção atuais.
-            recordista_anterior, recorde_anterior = historico[k][-1]
-            recorde = max(angulo_ao_centro[k], recorde_anterior)
-            atual = melhor_ponto[k]
-            recordista = atual if nota_do_ponto(atual, w, normalizacao, rho) <= nota_do_ponto(recordista_anterior, w, normalizacao, rho) else recordista_anterior
-            historico[k].append((recordista, recorde))
-            # Com mais de JANELA entradas, compara com o estado de JANELA gerações
-            # atrás.
-            if len(historico[k]) > JANELA:
-                recordista_antigo, recorde_antigo = historico[k].pop(0)
-                angulo_subiu = recorde - recorde_antigo > TOLERANCIA * abs(recorde_antigo)
-                # As duas notas são recalculadas com a normalização e a direção atuais:
-                # a escala muda a cada geração, e só assim a comparação é justa.
-                nota_antiga = nota_do_ponto(recordista_antigo, w, normalizacao, rho)
-                nota_melhorou = nota_antiga - nota_do_ponto(recordista, w, normalizacao, rho) > TOLERANCIA * abs(nota_antiga)
-                # Nem o ângulo subiu nem a nota melhorou: o recordista vira âncora
-                # permanente, com direção fixa, e a tabela é liberada para outra região.
-                if not (angulo_subiu or nota_melhorou):
-                    permanentes.append(recordista)
-                    ideal_n, escala_n = normalizacao
-                    direcoes_permanentes.append(np.maximum(unitarios(np.maximum((recordista[0][None] - ideal_n) / escala_n, 0))[0], 1e-6))
-                    historico[k] = []
-                    livres.add(k)
-
-        # Registro da geração, usado pelo wrapper do moeabench.
-        if callback is not None:
-            callback(*uniao(*[(t.X, t.F, t.CV) for t in tabelas]))
-
-    # ----------------------------------------------------------------------------------
-    # Transição
-    # ----------------------------------------------------------------------------------
-
-    fim_fase1 = avaliacoes
-
-
-    # Só passam as âncoras permanentes não-dominadas pelas tabelas ou por outras
-    # âncoras.
-    n_antes = len(permanentes)
-    if permanentes:
-        F_todos = np.vstack([np.array([p[0] for p in permanentes])] + [t.F for t in tabelas])
-        CV_todos = np.concatenate([np.array([p[1] for p in permanentes])] + [t.CV for t in tabelas])
-        na_frente = primeira_frente(F_todos, CV_todos)[:len(permanentes)]
-        permanentes = [p for p, ok in zip(permanentes, na_frente) if ok]
-        direcoes_permanentes = [w for w, ok in zip(direcoes_permanentes, na_frente) if ok]
-
-
-    # União que ignora conjuntos vazios.
-    def conjunto(*partes):
-        partes = [p for p in partes if len(p[0])]
-        return uniao(*partes)
-
-    # Âncoras permanentes no formato (X, F, CV).
-    def permanentes_como_conjunto():
-        if not permanentes:
-            return (np.empty((0, n_var)), np.empty((0, n_obj)), np.empty(0))
-        return (np.array([p[2] for p in permanentes]), np.array([p[0] for p in permanentes]),
-                np.array([p[1] for p in permanentes]))
-
-    # ----------------------------------------------------------------------------------
-    # Fase 2: distribuição, até o fim do orçamento
-    # ----------------------------------------------------------------------------------
-
-    # População principal inicial: as tabelas e as âncoras permanentes.
-    P = conjunto(*[(t.X, t.F, t.CV) for t in tabelas], permanentes_como_conjunto())
-    n_filhos_tabelas = int(round(frac_tabelas * N))
-    # Cada geração custa N avaliações.
-    while avaliacoes + N <= orcamento:
-
-        # Filhos: frac_tabelas * N deles sorteados entre os que as tabelas produzem (só
-        # esses são avaliados) e o resto de pares sorteados de P, sem torneio.
-        filhos_tabelas = gera_filhos(tabelas, direcoes, mu, rho, p_aleatorio, rng)
-        filhos_tabelas = filhos_tabelas[rng.permutation(len(filhos_tabelas))[:n_filhos_tabelas]]
-
-        # O resto dos filhos (90%) vem de cruzamentos aleatórios entre os membros de P, sem torneio.
-        i, j = rng.integers(0, len(P[0]), (2, N - len(filhos_tabelas)))
-        filho, _ = sbx_crossover(P[0][i], P[0][j])
-        filhos = np.vstack([filhos_tabelas, polynomial_mutation(filho)])
-        F_filhos, CV_filhos = avalia(filhos)
-        Q = (filhos, F_filhos, CV_filhos)
-
-
-        # As tabelas continuam se movendo (passos 2 e 3), sem  novas âncoras.
-        candidatos = conjunto(*[(t.X, t.F, t.CV) for t in tabelas], P, Q)
-        F_perm = np.array([p[0] for p in permanentes]) if permanentes else None
-        atualiza_eixo(candidatos[1], candidatos[2])
-        direcoes, tabelas = monta_tabelas(*candidatos, K, mu, rho, direcoes_antigas=unitarios(direcoes[1:]),
-                                          livres=set(), F_permanentes=F_perm, eixo=eixo)
-
-
-        # Cada âncora permanente só é trocada por um ponto com nota estritamente menor
-        # na sua direção fixa. Um ponto que a domina sempre tem nota menor.
-        R = conjunto(P, Q, *[(t.X, t.F, t.CV) for t in tabelas], permanentes_como_conjunto())
-        ideal, escala = referencia(R[1], R[2])
-        R_normalizado = (R[1] - ideal) / escala
-
-
-        for p in range(len(permanentes)):
-            w = direcoes_permanentes[p]
-            notas_R = nota(R_normalizado, R[2], w, rho)
-            melhor = int(np.argmin(notas_R))
-            F_p, CV_p, X_p = permanentes[p]
-            if notas_R[melhor] < nota((F_p[None] - ideal) / escala, np.array([CV_p]), w, rho)[0]:
-                permanentes[p] = (R[1][melhor], R[2][melhor], R[0][melhor])
-
-
-        # Seleção dos N sobreviventes: o melhor ponto de cada tabela e as âncoras
-        # permanentes são protegidos.
-        melhores_tabelas = (np.array([t.X[0] for t in tabelas[1:]]), np.array([t.F[0] for t in tabelas[1:]]),
-                            np.array([t.CV[0] for t in tabelas[1:]]))
-        S = conjunto(P, Q, melhores_tabelas, permanentes_como_conjunto())
-        # Índices, em S, dos pontos protegidos, encontrados pelas variáveis.
-        posicao = {S[0][k].tobytes(): k for k in range(len(S[0]))}
-        ancoras = [posicao[x.tobytes()] for x in melhores_tabelas[0]] + [posicao[p[2].tobytes()] for p in permanentes]
-        ancoras = list(dict.fromkeys(ancoras))
-        escolhidos = np.array(selecao_por_frentes(S[1], S[2], ancoras, N))
-        P = (S[0][escolhidos], S[1][escolhidos], S[2][escolhidos])
-
-        if callback is not None:
-            callback(*P)
-
-
-    # ----------------------------------------------------------------------------------
-    # Saída
-    # ----------------------------------------------------------------------------------
-
-    perifericas = tabelas[1:]
-    info = dict(ancoras_X=np.array([t.X[0] for t in perifericas]),
-                ancoras_F=np.array([t.F[0] for t in perifericas]),
-                permanentes_X=np.array([p[2] for p in permanentes]) if permanentes else np.empty((0, n_var)),
-                permanentes_F=np.array([p[0] for p in permanentes]) if permanentes else np.empty((0, n_obj)),
-                fim_fase1=fim_fase1, permanentes_descartadas=n_antes - len(permanentes),
-                avaliacoes=avaliacoes, K=K)
-    return P[0], P[1], P[2], info
+    busca = _Execucao(avaliar, n_obj, n_var, N, n_ger, seed, K, rho, p_aleatorio,
+                      frac_fase1, frac_tabelas, intervalo_eixo, callback)
+    busca.inicializa()
+    busca.fase1()
+    busca.transicao()
+    busca.fase2()
+    return busca.resultado()
