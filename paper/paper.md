@@ -52,8 +52,12 @@ A companion research article that reports the algorithmic contribution and the f
 
 # AI usage disclosure
 
-<!-- TODO: confirm the tools, versions and scope below; reviewers treat an incomplete disclosure as an ethical breach. -->
-Generative AI was used in the development of this software and paper. Claude (Anthropic), through the Claude application, including the Claude Sonnet 5.5 and Claude Opus 5.5 models, was used to refactor and comment the implementation, to translate the code, identifiers and documentation from Portuguese to English, to write the test suite, continuous integration configuration, examples and MoeaBench integration, and to draft and copy-edit this paper and the documentation. The algorithm, its design decisions and the experimental protocol are the authors' own. The authors reviewed, edited and validated all AI-assisted output; in particular, the translated implementation was checked to produce results identical to the original implementation for fixed seeds.
+Generative AI was used in the development of this software. Claude (Anthropic), through the Claude application, with Claude models that include Claude Sonnet 5.5 and Claude Opus 5.5, was used for:
+
+- **Code:** writing and refactoring the implementation of the algorithm from the authors' specification; reimplementing MaOEA-CS from its paper for the comparison; writing the benchmark and analysis scripts, the MoeaBench integration, the test suite and the continuous integration configuration; and translating the code and identifiers from Portuguese to English.
+- **Documentation:** drafting and copy-editing the README, the description of the algorithm and the comments in the code.
+
+The algorithm, its design decisions, the corner definition and the experimental protocol are the authors' own. The authors reviewed, edited and validated all AI-assisted output. In particular, they checked that the translated implementation produces results identical to the original one for fixed seeds, and validated the MaOEA-CS reimplementation against the results reported in its paper.
 
 # Acknowledgements
 
