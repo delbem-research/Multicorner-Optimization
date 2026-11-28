@@ -41,7 +41,7 @@ pip install ".[test]"
 pytest
 ```
 
-Requirements: Python 3.9 or later and NumPy 1.20 or later. The MoeaBench integration also needs MoeaBench:
+Requirements: Python 3.10 or later and NumPy 1.20 or later. The MoeaBench integration also needs MoeaBench:
 
 ```bash
 pip install "git+https://github.com/LeAresC/moeabench"

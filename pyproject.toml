@@ -12,7 +12,7 @@ authors = [
     { name = "Luis Eduardo Aires Coimbra" },
     { name = "Alexandre Cláudio Botazzo Delbem" },
 ]
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = ["numpy>=1.20"]
 keywords = [
     "multi-objective optimization",
