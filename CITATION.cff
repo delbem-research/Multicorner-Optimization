@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "multicorner: corner-first evolutionary multi-objective optimization"
+type: software
+version: 0.1.0
+license: MIT
+repository-code: "https://github.com/delbem-research/Multicorner-Optimization"
+keywords:
+  - multi-objective optimization
+  - many-objective optimization
+  - evolutionary algorithms
+  - Pareto front
+authors:
+  - given-names: Luis Eduardo
+    family-names: Aires Coimbra
+    orcid: "https://orcid.org/0009-0006-4360-8026"
+    affiliation: "Institute of Mathematics and Computer Sciences (ICMC), University of São Paulo"
+  - given-names: Alexandre Cláudio Botazzo
+    family-names: Delbem
+    orcid: "https://orcid.org/0000-0003-1810-1742"
+    affiliation: "Institute of Mathematics and Computer Sciences (ICMC), University of São Paulo"
