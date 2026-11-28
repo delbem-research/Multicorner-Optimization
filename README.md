@@ -271,7 +271,7 @@ python experimentos/[rodar_benchmarks.py]
 
 ### Contexto
 
-Projeto desenvolvido no âmbito de Iniciação Científica em **[Nome da Instituição / Departamento]**, por **[Seu Nome]**, sob orientação de **[Prof. Nome]**.
+Projeto desenvolvido no âmbito de Iniciação Científica em **ICMC**, por **Luis Eduardo Aires Coimbra**, sob orientação de **Alexandre Botazzo Cláudio Delbem**.
 
 ### Licença
 
