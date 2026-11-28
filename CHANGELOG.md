@@ -13,6 +13,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `multicorner.problems` with vectorized ZDT1, DTLZ2, DTLZ7 and DTLZ8 for examples and tests.
 - Optional MoeaBench integration, `multicorner.integrations.moeabench.CornerTables`.
 - Test suite, continuous integration, examples and documentation of the algorithm (`docs/algorithm.md`).
+- `research/`: the algorithms of the earlier line of research (hierarchical MEAMT with five level-by-level strategies, and MEAMT by corners), translated to English, with MoeaBench wrappers, examples and smoke tests. For fixed seeds they give the same results as the original Portuguese code, kept in `research/original/`. The wrappers fix two bugs of the originals: repeats ignored the seed (all repeats were identical), and the hierarchical wrapper searched only [0, 1] on problems with other bounds.
 - `benchmarks/`: scripts of the comparison with NSGA-III, RVEA, MOEA/D, AR-MOEA, A-NSGA-III (PlatEMO) and a reimplementation of MaOEA-CS, translated to English. For fixed seeds, the translated Corner Tables runner, MaOEA-CS and analysis produce the same results as the original scripts.
 
 ### Changed
