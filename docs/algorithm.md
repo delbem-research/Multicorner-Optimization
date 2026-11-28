@@ -40,6 +40,7 @@ Most multi-objective evolutionary algorithms try to cover the whole Pareto front
 | Held table | Table that chooses its new anchor only inside its own cell. |
 | Free table | Table that has just fixed a permanent anchor and may choose its new anchor anywhere. |
 | Repellers | Directions of the permanent anchors, used when choosing the new anchors. |
+| Memory | The directions of the peripheral tables in the previous generation. They define the cells, so that each held table stays in its own region. A choice "without memory" ignores them and treats every table as free. |
 
 ---
 
@@ -187,7 +188,11 @@ When there are more than `WINDOW` entries, the current state is compared with th
 \text{the score improved} \iff g_{\mathrm{old}} - g_{\mathrm{now}} > \tau \, \lvert g_{\mathrm{old}} \rvert
 ```
 
-If **neither the angle rose nor the score improved**, the record holder becomes a permanent anchor and the table is released. Both scores are recomputed with the *current* normalization and direction, because the scale changes every generation and only this makes the comparison fair.
+If **neither the angle rose nor the score improved**, the record holder becomes a permanent anchor and the table is released.
+
+**Why two criteria?** The angle measures how far the table has moved towards the periphery; the score measures how close its best point is to the front along its direction. The angle can stop rising while the table is still converging towards the front, and fixing the anchor at that moment would fix a point that is still far from the front. Requiring both to stall avoids that.
+
+Both scores are recomputed with the *current* normalization and direction, because the scale changes every generation and only this makes the comparison fair.
 
 Code: `_Run.step4_convergence_test`.
 
@@ -252,13 +257,33 @@ phase2: while N evaluations still fit
 
 **Variable bounds:** internally all variables lie in $[0, 1]$. `run()` maps them to the user's bounds $[x_l, x_u]$ before each evaluation and in every output.
 
+**Parameters and their defaults:**
+
+| Name | Default | Role |
+| --- | --- | --- |
+| `K` | $2M$ | Number of peripheral tables. |
+| `rho` | 0.1 | Weight $\rho$ of the sum term of the score (3.4). |
+| `p_random` | 0.1 | Probability that a pair of parents is drawn from all tables (step 1). |
+| `phase1_fraction` | 0.7 | Fraction of the budget given to phase 1. |
+| `axis_interval` | 0.1 | Fraction of the budget between two re-estimations of the axis (3.3). |
+| `table_offspring_fraction` | 0.1 | Fraction of the phase 2 offspring produced by the tables. |
+| `WINDOW` | 40 | Generations compared in the convergence test (3.7). |
+| `TOLERANCE` | $10^{-3}$ | Minimum relative improvement, in angle or score, for a table to count as progressing (3.7). |
+
+**Example of scale.** With $M = 3$ objectives, $N = 91$ and $n_{gen} = 500$:
+
+- $K = 6$ peripheral tables and $\mu = \lfloor 91/7 \rfloor = 13$ points per table, so one phase 1 generation costs $7 \times 13 = 91$ evaluations;
+- the budget is $91 \times 501 = 45\,591$ evaluations, and phase 1 uses 70% of it, about 350 generations;
+- the axis is re-estimated every 4 559 evaluations, about every 50 generations;
+- a table must stall for 40 generations before it fixes a corner, so in phase 1 each table can fix at most about 8 corners.
+
 ### 4.2 Initialization
 
 Method: `_Run.initialize`.
 
 1. **Initial population.** Draw $(K+1) \cdot \mu$ uniform points in $[0,1]^{n_{var}}$ and evaluate them.
 2. **Initial axis.** Normalize the objectives (3.1) and take the direction of the centroid (3.3). Schedule the first axis re-estimation at `axis_interval` of the budget.
-3. **First tables.** Call `build_tables` without memory: there are no previous directions or permanent anchors yet, so all anchors come from the *nearest* score (3.6).
+3. **First tables.** Call `build_tables` without memory: there are no previous directions or permanent anchors yet, so all anchors come from the *nearest* score (3.6). The score is updated after every choice, because each chosen anchor joins $R$ and repels the next ones; this sends each table to a different peripheral region.
 4. **History.** Compute the angle and the best point of each peripheral table (`table_status`) and start `history[k]` with that pair.
 
 ### 4.3 Phase 1: corner search
@@ -267,7 +292,7 @@ Method: `_Run.phase1`. Repeat the four steps below while the next generation fit
 
 **Step 1. Produce offspring.** Methods: `step1_offspring` and `make_offspring`.
 
-1. For each table $k$, compute the score (3.4) of its members along $w_k$. The normalization is the one of the previous generation.
+1. For each table $k$, compute the Tchebycheff score (3.4) of its members along the table's direction $w_k$. The normalization is the one of the previous generation.
 2. Draw $\mu$ pairs of parents by binary tournament inside the table: two members are drawn and the one with the lower score is kept.
 3. Each pair is replaced, with probability `p_random`, by two individuals drawn from the union of all tables. This mixes regions and helps escape local fronts.
 4. Apply SBX and polynomial mutation. SBX returns two children and only the first is used, so each table produces $\mu$ offspring.
@@ -278,13 +303,13 @@ Method: `_Run.phase1`. Repeat the four steps below while the next generation fit
 1. If the budget scheduled for the next re-estimation has been spent, recompute the axis from the extremes (3.3).
 2. Normalize the candidates (3.1). The permanent anchors are normalized too, with negative values clipped at 0, and become the repellers.
 3. Anchors are drawn only from feasible points, if there are at least $K$ of them. Otherwise they are drawn from all candidates, and the choice is made without memory: every table is treated as free.
-4. **Held tables**, one at a time in index order: assign each candidate to its cell (3.5) and choose, inside the table's cell, the candidate with the largest *sum* score (3.6). The chosen anchor starts repelling the following ones.
+4. **Held tables**, one at a time in index order: assign each candidate to a cell, the cell of the table whose previous direction is the closest to it in angle (3.5), and choose, inside the table's cell, the candidate with the largest *sum* score (3.6). The chosen anchor starts repelling the following ones. A candidate close to the direction of table 3 but even closer to that of table 4 belongs to the cell of table 4, so two held tables never choose their anchors among the same candidates.
 5. **Free tables and held tables with an empty cell**, after the held ones: each chooses, among all candidates not yet chosen, the one with the largest *nearest* score (3.6).
 
 **Step 3. Build the tables.** Function: `build_tables`.
 
 1. Set the directions: $w_0 = e$ and $w_k$ equal to the unit vector of anchor $k$ (3.5).
-2. Each table receives the $\mu$ candidates with the lowest score along its direction (3.4), in increasing order of score. The first member is the anchor.
+2. Each table receives the $\mu$ candidates with the lowest score (3.4) along its **new** direction $w_k$, set in item 1, in increasing order of score. The first member is the anchor.
 3. The same point may be in several tables, because each table compares all candidates.
 4. No table remains marked as free.
 
