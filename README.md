@@ -173,6 +173,7 @@ src/multicorner/          the package
 tests/                    test suite (pytest)
 examples/                 runnable examples
 docs/algorithm.md         full description of the algorithm
+benchmarks/               scripts of the comparison with other algorithms (PlatEMO)
 paper/                    JOSS paper (paper.md, paper.bib)
 archive/                  earlier research prototypes, not part of the package
 ```
@@ -189,7 +190,7 @@ If you use this software, please cite it using the metadata in [`CITATION.cff`](
 
 ## Acknowledgements
 
-This work was developed at the Institute of Mathematics and Computer Sciences (ICMC), University of São Paulo, by Luis Eduardo Aires Coimbra under the supervision of Alexandre Cláudio Botazzo Delbem, with funding from the São Paulo Research Foundation (FAPESP). <!-- TODO: FAPESP grant number -->
+This work was developed at the Institute of Mathematics and Computer Sciences (ICMC), University of São Paulo, by Luis Eduardo Aires Coimbra under the supervision of Alexandre Cláudio Botazzo Delbem, with funding from the São Paulo Research Foundation (FAPESP), grant 2025/13944-4.
 
 ## License
 

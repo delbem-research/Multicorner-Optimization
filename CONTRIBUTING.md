@@ -7,7 +7,7 @@ Thank you for your interest in `multicorner`.
 Open an issue at <https://github.com/delbem-research/Multicorner-Optimization/issues>.
 
 - **Bugs:** include the version (`python -c "import multicorner; print(multicorner.__version__)"`), your NumPy and Python versions, a minimal script that reproduces the problem, and the full error message.
-- **Questions and support:** open an issue with the `question` label. We try to answer within two weeks.
+- **Questions and support:** open an issue with the `question` label. We try to answer within two weeks. For matters that should not be public, write to <luiseduardoaires@usp.br>.
 - **Feature requests:** describe the use case and, if possible, the expected interface.
 
 ## Contributing code
