@@ -175,7 +175,7 @@ examples/                 runnable examples
 docs/algorithm.md         full description of the algorithm
 benchmarks/               scripts of the comparison with other algorithms (PlatEMO)
 paper/                    JOSS paper (paper.md, paper.bib)
-archive/                  earlier research prototypes, not part of the package
+research/                 earlier algorithms of the project (hierarchical MEAMT, MEAMT by corners), not part of the package
 ```
 
 ---
