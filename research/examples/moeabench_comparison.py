@@ -1,7 +1,7 @@
 """Hierarchical MEAMT, MEAMT by corners and Corner Tables in the same MoeaBench study.
 
 Requires DEAP and MoeaBench:
-    pip install deap "git+https://github.com/LeAresC/moeabench"
+    pip install deap "git+https://github.com/monacofj/moeabench"
 Run from the repository root:  python research/examples/moeabench_comparison.py
 """
 import os
