@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- MoeaBench is now installed from its official repository, `monacofj/moeabench`, instead of a fork. The integration and research tests pass with MoeaBench 1.0.0.
+- The README states MoeaBench's license and that the integration is optional.
+
 ## [0.1.0] - unreleased
 
 ### Added

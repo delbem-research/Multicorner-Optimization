@@ -32,6 +32,6 @@ jobs:
       - name: Install
         run: |
           python -m pip install ".[test]"
-          python -m pip install deap "git+https://github.com/LeAresC/moeabench"
+          python -m pip install deap "git+https://github.com/monacofj/moeabench"
       - name: Run integration and research tests
         run: python -m pytest -v tests/test_moeabench.py tests/test_research.py

@@ -1,6 +1,6 @@
 """Corner Tables inside a MoeaBench experiment.
 
-Requires MoeaBench:  pip install "git+https://github.com/LeAresC/moeabench"
+Requires MoeaBench:  pip install "git+https://github.com/monacofj/moeabench"
 Run with:            python examples/moeabench_experiment.py
 """
 import moeabench as mb

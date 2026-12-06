@@ -119,4 +119,4 @@ What was left out of the translation:
 
 ## Requirements
 
-`numpy` for everything; `deap` for the hierarchical MEAMT; `moeabench` for the wrappers (`pip install "git+https://github.com/LeAresC/moeabench"`).
+`numpy` for everything; `deap` for the hierarchical MEAMT; `moeabench` for the wrappers (`pip install "git+https://github.com/monacofj/moeabench"`).

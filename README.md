@@ -9,7 +9,7 @@ It is aimed at problems with **irregular, inverted, disconnected or multi-vertex
 
 - Depends only on NumPy.
 - Handles inequality constraints (through the total constraint violation) and arbitrary variable bounds.
-- Optional integration with the [MoeaBench](https://github.com/LeAresC/moeabench) benchmarking framework.
+- Optional integration with the [MoeaBench](https://github.com/monacofj/moeabench) benchmarking framework.
 
 ---
 
@@ -44,7 +44,7 @@ pytest
 Requirements: Python 3.10 or later and NumPy 1.20 or later. The MoeaBench integration also needs MoeaBench:
 
 ```bash
-pip install "git+https://github.com/LeAresC/moeabench"
+pip install "git+https://github.com/monacofj/moeabench"
 ```
 
 ---
@@ -139,6 +139,8 @@ exp.run(repeat=5)
 ```
 
 Keyword arguments such as `K` or `phase1_fraction` are passed to `multicorner.run`. After a run, `exp.moea.info` holds the `info` dictionary.
+
+MoeaBench is a separate project, distributed under the GPL-3.0-or-later license. `multicorner` does not depend on it or include any of its code: the integration module imports it only when it is used, and the rest of the package works without it.
 
 ### Other public functions
 
