@@ -614,6 +614,55 @@ def select_by_angle(F_normalized, initial, n):
     return np.array(chosen)
 
 
+def transition_anchors(permanent, directions, F_tables, CV_tables, X_tables, rho, mode="discard"):
+    """Permanent anchors that move on to phase 2.
+
+    permanent is a list of (F, CV, X) and directions their fixed directions. An anchor
+    is kept if no table member or other anchor dominates it (constrained dominance).
+    With mode="discard" (the behaviour used in the evaluation), dominated anchors are
+    dropped. With mode="replace", each dominated anchor is replaced by the point that
+    dominates it, among the non-dominated ones, with the lowest score along its
+    direction. Anchors that become identical are merged.
+
+    Returns (permanent, directions).
+    """
+    if not permanent:
+        return permanent, directions
+    n = len(permanent)
+    F_all = np.vstack([np.array([p[0] for p in permanent]), F_tables])
+    CV_all = np.concatenate([np.array([p[1] for p in permanent]), CV_tables])
+    X_all = np.vstack([np.array([p[2] for p in permanent]), X_tables])
+    front_all = first_front(F_all, CV_all)
+    on_front = front_all[:n]
+    if mode == "discard":
+        return ([p for p, ok in zip(permanent, on_front) if ok],
+                [w for w, ok in zip(directions, on_front) if ok])
+
+    ideal, scale = normalization(F_all, CV_all)
+    F_normalized = (F_all - ideal) / scale
+    feasible = CV_all <= 0
+    kept, kept_directions, seen = [], [], set()
+    for i, (p, w) in enumerate(zip(permanent, directions)):
+        j = i
+        if not on_front[i]:
+            F_p, CV_p = F_all[i], CV_all[i]
+            if CV_p <= 0:
+                dominators = feasible & (F_all <= F_p).all(axis=1) & (F_all < F_p).any(axis=1)
+            else:
+                dominators = feasible | (CV_all < CV_p)
+            # Only non-dominated dominators: there is always one, at the end of any
+            # chain of domination.
+            candidates = np.flatnonzero(dominators & front_all)
+            j = int(candidates[np.argmin(score(F_normalized[candidates], CV_all[candidates], w, rho))])
+        key = X_all[j].tobytes()
+        if key in seen:
+            continue
+        seen.add(key)
+        kept.append((F_all[j], CV_all[j], X_all[j]))
+        kept_directions.append(w)
+    return kept, kept_directions
+
+
 # ======================================================================================
 # Complete algorithm
 # ======================================================================================
@@ -639,8 +688,10 @@ class _Run:
     """
 
     def __init__(self, evaluate, n_obj, n_var, N, n_gen, seed, K, rho, p_random,
-                 phase1_fraction, table_offspring_fraction, axis_interval, callback):
+                 phase1_fraction, table_offspring_fraction, axis_interval, callback,
+                 transition_mode="discard"):
         self.evaluate = evaluate
+        self.transition_mode = transition_mode
         self.n_obj, self.n_var, self.N = n_obj, n_var, N
         self.rho, self.p_random = rho, p_random
         self.phase1_fraction, self.table_offspring_fraction = phase1_fraction, table_offspring_fraction
@@ -825,16 +876,16 @@ class _Run:
     def transition(self):
         """Only permanent anchors not dominated by the tables or by other anchors move
         on to phase 2: an anchor fixed early may later be surpassed by a table point
-        in the same region. The main population of phase 2 starts as the tables plus
-        the remaining anchors.
+        in the same region. With transition="replace", a dominated anchor is replaced
+        by the point that dominates it with the lowest score along its direction,
+        instead of being discarded. The main population of phase 2 starts as the
+        tables plus the remaining anchors.
         """
         self.n_permanent_before = len(self.permanent)
-        if self.permanent:
-            F_all = np.vstack([np.array([p[0] for p in self.permanent])] + [t.F for t in self.tables])
-            CV_all = np.concatenate([np.array([p[1] for p in self.permanent])] + [t.CV for t in self.tables])
-            on_front = first_front(F_all, CV_all)[:len(self.permanent)]
-            self.permanent = [p for p, ok in zip(self.permanent, on_front) if ok]
-            self.permanent_directions = [w for w, ok in zip(self.permanent_directions, on_front) if ok]
+        self.permanent, self.permanent_directions = transition_anchors(
+            self.permanent, self.permanent_directions,
+            np.vstack([t.F for t in self.tables]), np.concatenate([t.CV for t in self.tables]),
+            np.vstack([t.X for t in self.tables]), self.rho, self.transition_mode)
 
         # Initial main population: the tables and the permanent anchors.
         self.P = self.join(*self.table_members(), self.permanent_as_set())
@@ -961,7 +1012,7 @@ def _bounds(value, n_var, name):
 
 def run(evaluate, n_obj, n_var, N, n_gen, seed=0, K=None, rho=0.1, p_random=0.1,
         phase1_fraction=0.7, table_offspring_fraction=0.1, axis_interval=0.1,
-        xl=0.0, xu=1.0, callback=None):
+        xl=0.0, xu=1.0, callback=None, transition="discard"):
     """Run Corner Tables on a (possibly constrained) multi-objective problem.
 
     Parameters
@@ -998,6 +1049,12 @@ def run(evaluate, n_obj, n_var, N, n_gen, seed=0, K=None, rho=0.1, p_random=0.1,
     callback : callable, optional
         Called after every generation as ``callback(X, F, CV)`` with the current
         population (union of the tables in phase 1, main population in phase 2).
+    transition : {"discard", "replace"}, optional
+        What happens, at the end of phase 1, to a permanent anchor dominated by a
+        table member or another anchor. ``"discard"`` (default, the behaviour used in
+        the published evaluation) drops it. ``"replace"`` replaces it by the point
+        that dominates it with the lowest score along its direction, so that the
+        corner stays protected in phase 2.
 
     Returns
     -------
@@ -1012,6 +1069,8 @@ def run(evaluate, n_obj, n_var, N, n_gen, seed=0, K=None, rho=0.1, p_random=0.1,
     _check_parameters(n_obj, n_var, N, n_gen, K, rho, p_random, phase1_fraction,
                       table_offspring_fraction, axis_interval)
     n_obj, n_var, N, n_gen = int(n_obj), int(n_var), int(N), int(n_gen)
+    if transition not in ("discard", "replace"):
+        raise ValueError('transition must be "discard" or "replace"')
     lower, upper = _bounds(xl, n_var, "xl"), _bounds(xu, n_var, "xu")
     if np.any(upper <= lower):
         raise ValueError("xu must be strictly greater than xl")
@@ -1041,7 +1100,7 @@ def run(evaluate, n_obj, n_var, N, n_gen, seed=0, K=None, rho=0.1, p_random=0.1,
             callback(to_bounds(X01), F, CV)
 
     search = _Run(evaluate_unit, n_obj, n_var, N, n_gen, seed, K, rho, p_random,
-                  phase1_fraction, table_offspring_fraction, axis_interval, user_callback)
+                  phase1_fraction, table_offspring_fraction, axis_interval, user_callback, transition)
     search.initialize()
     search.phase1()
     search.transition()
