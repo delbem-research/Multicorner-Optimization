@@ -36,18 +36,20 @@ from multicorner import corner_tables as ct  # noqa: E402
 
 N, GEN, TOL = 91, 500, 0.02
 
-# configuration name -> (transition, duplicate_angle)
+# configuration name -> (transition, duplicate_angle, phase1_patience)
 CONFIGS = {
-    "published": ("discard", None),
-    "replace": ("replace", None),
-    "no duplicates": ("discard", 5.0),
-    "no dup. + replace": ("replace", 5.0),
+    "published": ("discard", None, None),
+    "replace": ("replace", None, None),
+    "no duplicates": ("discard", 5.0, None),
+    "no dup. + replace": ("replace", 5.0, None),
+    "adaptive p=3": ("replace", 5.0, 3),
+    "adaptive p=6": ("replace", 5.0, 6),
 }
 
 
 def run_once(args):
     name, seed, config = args
-    mode, duplicate_angle = CONFIGS[config]
+    mode, duplicate_angle, patience = CONFIGS[config]
     evaluate, n_var = PROBLEMS[name]()
 
     def ev(X):
@@ -55,7 +57,7 @@ def run_once(args):
         return np.asarray(F, float), np.asarray(CV, float).reshape(-1)
 
     search = ct._Run(ev, 3, n_var, N, GEN, seed, None, 0.1, 0.1, 0.7, 0.1, 0.1, None,
-                     transition_mode=mode, duplicate_angle=duplicate_angle)
+                     transition_mode=mode, duplicate_angle=duplicate_angle, phase1_patience=patience)
     search.initialize()
     search.phase1()
     before = np.array([p[0] for p in search.permanent]) if search.permanent else np.empty((0, 3))
@@ -63,7 +65,7 @@ def run_once(args):
     after = np.array([p[0] for p in search.permanent]) if search.permanent else np.empty((0, 3))
     search.phase2()
     X, F, CV, _ = search.result()
-    return name, seed, config, before.tolist(), after.tolist(), F[CV <= 0].tolist()
+    return name, seed, config, before.tolist(), after.tolist(), F[CV <= 0].tolist(), search.phase1_end / search.budget
 
 
 def anchor_metrics(A, C):
@@ -98,7 +100,7 @@ def main():
         Z = (PF - ideal) / scale
         C, _ = instance_corners(name, 3, Z, ideal, scale)
         stages = {}
-        for n_, s, config, before, after, F in out:
+        for n_, s, config, before, after, F, p1 in out:
             if n_ != name:
                 continue
             norm = lambda X: (np.array(X).reshape(-1, 3) - ideal) / scale  # noqa: E731
@@ -106,13 +108,13 @@ def main():
             stages.setdefault((config, "after"), []).append(anchor_metrics(norm(after), C))
             Fn = norm(F)
             final.setdefault(name, {}).setdefault(config, []).append(
-                (igd_plus(Fn, Z), hypervolume(Fn, 3), corners_found(C, Fn)))
+                (igd_plus(Fn, Z), hypervolume(Fn, 3), corners_found(C, Fn), p1))
         for (config, stage), vals in stages.items():
             v = np.array(vals, float)
             print(f"{name:8} {config:18} {stage:9} {np.median(v[:, 2]):7.0f} {np.median(v[:, 3]):8.0f} "
                   f"{np.median(v[:, 0]):7.2f} {np.nanmedian(v[:, 1]):9.2f}")
     print("\nFinal population (medians; p = two-sided Mann-Whitney against the published configuration)\n")
-    print(f"{'problem':8} {'configuration':18} | {'IGD+':>7} {'p':>6} | {'HV':>7} {'p':>6} | {'corners':>7}")
+    print(f"{'problem':8} {'configuration':18} | {'IGD+':>7} {'p':>6} | {'HV':>7} {'p':>6} | {'corners':>7} | {'phase 1':>7}")
     for name, res in final.items():
         base = np.array(res[configs[0]])
         for config in configs:
@@ -120,7 +122,7 @@ def main():
             p = [mannwhitneyu(a[:, k], base[:, k]).pvalue if np.ptp(np.r_[a[:, k], base[:, k]]) > 0 else 1.0
                  for k in range(2)]
             print(f"{name:8} {config:18} | {np.median(a[:, 0]):7.4f} {p[0]:6.3f} | "
-                  f"{np.median(a[:, 1]):7.4f} {p[1]:6.3f} | {np.median(a[:, 2]):7.2f}")
+                  f"{np.median(a[:, 1]):7.4f} {p[1]:6.3f} | {np.median(a[:, 2]):7.2f} | {np.median(a[:, 3]):7.2f}")
 
 
 if __name__ == "__main__":
