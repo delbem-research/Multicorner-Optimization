@@ -4,16 +4,18 @@ For every problem and seed, runs Corner Tables and measures the permanent anchor
 (normalized by the ideal and nadir points of the reference front):
 
   * at the end of phase 1, before the transition;
-  * after the transition, with transition="discard" (published) and "replace".
+  * after the transition;
+
+for each configuration in CONFIGS (transition mode and duplicate_angle).
 
 Metrics, with a corner counting as found within distance TOL:
   recall     fraction of the reference corners with an anchor within TOL;
   precision  fraction of the anchors within TOL of a reference corner;
   anchors    number of anchors; distinct = number after merging anchors within TOL.
 
-Then compares the final populations of both transitions (IGD+, HV, corners found).
+Then compares the final populations of the configurations (IGD+, HV, corners found).
 
-Usage: python diagnose.py [seeds] [processes]
+Usage: python diagnose.py [seeds] [processes] [comma-separated configurations]
 """
 import json
 import os
@@ -34,16 +36,26 @@ from multicorner import corner_tables as ct  # noqa: E402
 
 N, GEN, TOL = 91, 500, 0.02
 
+# configuration name -> (transition, duplicate_angle)
+CONFIGS = {
+    "published": ("discard", None),
+    "replace": ("replace", None),
+    "no duplicates": ("discard", 5.0),
+    "no dup. + replace": ("replace", 5.0),
+}
+
 
 def run_once(args):
-    name, seed, mode = args
+    name, seed, config = args
+    mode, duplicate_angle = CONFIGS[config]
     evaluate, n_var = PROBLEMS[name]()
 
     def ev(X):
         F, CV = evaluate(X)
         return np.asarray(F, float), np.asarray(CV, float).reshape(-1)
 
-    search = ct._Run(ev, 3, n_var, N, GEN, seed, None, 0.1, 0.1, 0.7, 0.1, 0.1, None, transition_mode=mode)
+    search = ct._Run(ev, 3, n_var, N, GEN, seed, None, 0.1, 0.1, 0.7, 0.1, 0.1, None,
+                     transition_mode=mode, duplicate_angle=duplicate_angle)
     search.initialize()
     search.phase1()
     before = np.array([p[0] for p in search.permanent]) if search.permanent else np.empty((0, 3))
@@ -51,7 +63,7 @@ def run_once(args):
     after = np.array([p[0] for p in search.permanent]) if search.permanent else np.empty((0, 3))
     search.phase2()
     X, F, CV, _ = search.result()
-    return name, seed, mode, before.tolist(), after.tolist(), F[CV <= 0].tolist()
+    return name, seed, config, before.tolist(), after.tolist(), F[CV <= 0].tolist()
 
 
 def anchor_metrics(A, C):
@@ -70,13 +82,14 @@ def anchor_metrics(A, C):
 def main():
     seeds = range(1, int(sys.argv[1]) + 1) if len(sys.argv) > 1 else range(1, 16)
     procs = int(sys.argv[2]) if len(sys.argv) > 2 else 2
-    jobs = [(p, s, m) for p in PROBLEMS for s in seeds for m in ("discard", "replace")]
+    configs = sys.argv[3].split(",") if len(sys.argv) > 3 else list(CONFIGS)
+    jobs = [(p, s, c) for p in PROBLEMS for s in seeds for c in configs]
     with Pool(procs) as pool:
         out = pool.map(run_once, jobs)
     json.dump(out, open(os.path.join(HERE, "results.json"), "w"))
 
-    print(f"Phase 1 and transition (medians over {len(seeds)} seeds; TOL = {TOL})\n")
-    print(f"{'problem':8} {'stage':22} {'anchors':>7} {'distinct':>8} {'recall':>7} {'precision':>9}")
+    print(f"Permanent anchors (medians over {len(seeds)} seeds; TOL = {TOL})\n")
+    print(f"{'problem':8} {'configuration':18} {'stage':9} {'anchors':>7} {'distinct':>8} {'recall':>7} {'precision':>9}")
     final = {}
     for name in PROBLEMS:
         PF = reference_front(name)
@@ -84,30 +97,30 @@ def main():
         scale = np.maximum(nadir - ideal, 1e-12)
         Z = (PF - ideal) / scale
         C, _ = instance_corners(name, 3, Z, ideal, scale)
-        stages = {"end of phase 1": [], "after discard": [], "after replace": []}
-        for n_, s, mode, before, after, F in out:
+        stages = {}
+        for n_, s, config, before, after, F in out:
             if n_ != name:
                 continue
             norm = lambda X: (np.array(X).reshape(-1, 3) - ideal) / scale  # noqa: E731
-            if mode == "discard":
-                stages["end of phase 1"].append(anchor_metrics(norm(before), C))
-            stages[f"after {mode}"].append(anchor_metrics(norm(after), C))
+            stages.setdefault((config, "phase 1"), []).append(anchor_metrics(norm(before), C))
+            stages.setdefault((config, "after"), []).append(anchor_metrics(norm(after), C))
             Fn = norm(F)
-            final.setdefault(name, {}).setdefault(mode, []).append(
+            final.setdefault(name, {}).setdefault(config, []).append(
                 (igd_plus(Fn, Z), hypervolume(Fn, 3), corners_found(C, Fn)))
-        for stage, vals in stages.items():
+        for (config, stage), vals in stages.items():
             v = np.array(vals, float)
-            print(f"{name:8} {stage:22} {np.median(v[:, 2]):7.0f} {np.median(v[:, 3]):8.0f} "
+            print(f"{name:8} {config:18} {stage:9} {np.median(v[:, 2]):7.0f} {np.median(v[:, 3]):8.0f} "
                   f"{np.median(v[:, 0]):7.2f} {np.nanmedian(v[:, 1]):9.2f}")
-    print(f"\nFinal population (medians; p = two-sided Mann-Whitney)\n")
-    print(f"{'problem':8} | {'IGD+ disc':>9} {'IGD+ repl':>9} {'p':>6} | {'HV disc':>7} {'HV repl':>7} {'p':>6} | "
-          f"{'corn disc':>9} {'corn repl':>9}")
+    print("\nFinal population (medians; p = two-sided Mann-Whitney against the published configuration)\n")
+    print(f"{'problem':8} {'configuration':18} | {'IGD+':>7} {'p':>6} | {'HV':>7} {'p':>6} | {'corners':>7}")
     for name, res in final.items():
-        a, b = np.array(res["discard"]), np.array(res["replace"])
-        p = [mannwhitneyu(a[:, k], b[:, k]).pvalue if np.ptp(np.r_[a[:, k], b[:, k]]) > 0 else 1.0 for k in range(3)]
-        print(f"{name:8} | {np.median(a[:, 0]):9.4f} {np.median(b[:, 0]):9.4f} {p[0]:6.3f} | "
-              f"{np.median(a[:, 1]):7.4f} {np.median(b[:, 1]):7.4f} {p[1]:6.3f} | "
-              f"{np.median(a[:, 2]):9.2f} {np.median(b[:, 2]):9.2f}")
+        base = np.array(res[configs[0]])
+        for config in configs:
+            a = np.array(res[config])
+            p = [mannwhitneyu(a[:, k], base[:, k]).pvalue if np.ptp(np.r_[a[:, k], base[:, k]]) > 0 else 1.0
+                 for k in range(2)]
+            print(f"{name:8} {config:18} | {np.median(a[:, 0]):7.4f} {p[0]:6.3f} | "
+                  f"{np.median(a[:, 1]):7.4f} {p[1]:6.3f} | {np.median(a[:, 2]):7.2f}")
 
 
 if __name__ == "__main__":
