@@ -615,6 +615,155 @@ def select_by_angle(F_normalized, initial, n):
 
 
 # ======================================================================================
+# Experimental phase 2: reference directions spanned by the corners
+# ======================================================================================
+
+
+def das_dennis(m, H):
+    """All weight vectors with m non-negative components that sum to 1, in steps of 1/H
+    (the simplex-lattice design of Das and Dennis). Returns an array of shape
+    (comb(H + m - 1, m - 1), m).
+    """
+    if m == 1:
+        return np.ones((1, 1))
+    rows = []
+
+    def build(prefix, left):
+        if len(prefix) == m - 1:
+            rows.append(prefix + [left])
+            return
+        for i in range(left + 1):
+            build(prefix + [i], left - i)
+
+    build([], H)
+    return np.array(rows, dtype=float) / H
+
+
+def farthest_directions(P, n, n_first):
+    """Choose n rows of the unit vectors P by farthest-point sampling in angle: the
+    first n_first rows are always chosen; then, one at a time, the row whose smallest
+    angle to the rows already chosen is largest.
+    """
+    n = min(n, len(P))
+    chosen = list(range(min(max(n_first, 1), n)))
+    nearest = angles(P, P[chosen]).min(axis=1)
+    while len(chosen) < n:
+        new = int(np.argmax(nearest))
+        chosen.append(new)
+        nearest = np.minimum(nearest, angles(P, P[new:new + 1])[:, 0])
+    return P[chosen]
+
+
+def corner_reference_vectors(C, n_ref, min_angle=np.radians(2.0)):
+    """n_ref reference directions spread over the region of objective space spanned by
+    the corners C (rows, normalized objectives).
+
+    Corners closer than min_angle to an earlier one are dropped. With at most M
+    corners, the directions are the Das-Dennis convex combinations of all of them (a
+    deformed simplex; a segment with two corners). With more than M corners, each
+    corner forms a local simplex with its M - 1 nearest corners in angle, and the
+    combinations of every local simplex are pooled. The pool is thinned to n_ref
+    directions by farthest-point sampling, starting from the corners themselves. With
+    fewer than two corners, the unit simplex is used, as in NSGA-III.
+    """
+    M = C.shape[1]
+    U = unit_vectors(C)
+    keep = []
+    for i in range(len(U)):
+        if not keep or angles(U[i:i + 1], U[keep]).min() > min_angle:
+            keep.append(i)
+    C, U = C[keep], U[keep]
+    if len(C) < 2:
+        C, U = np.eye(M), np.eye(M)
+    if len(C) <= M:
+        groups = [np.arange(len(C))]
+    else:
+        A = angles(U, U)
+        groups = [np.argsort(A[i])[:M] for i in range(len(C))]
+    pool = [U]
+    for g in groups:
+        H = 1
+        while _n_combinations(H + len(g) - 1, len(g) - 1) < n_ref:
+            H += 1
+        pool.append(unit_vectors(das_dennis(len(g), H) @ C[g]))
+    return farthest_directions(np.vstack(pool), n_ref, len(U))
+
+
+def _n_combinations(n, k):
+    from math import comb
+    return comb(n, k)
+
+
+def reference_niching(F_normalized, chosen, rest, k, refs, rng):
+    """NSGA-III niching: choose k indices from rest, given the indices already chosen.
+
+    Every point is associated with the reference direction at the smallest
+    perpendicular distance. Repeatedly, the direction with the fewest associated chosen
+    points (ties broken at random) receives a point: the closest one if it has none
+    yet, a random one otherwise. Directions without candidates are skipped.
+    """
+    def associate(idx):
+        V = F_normalized[idx]
+        projection = V @ refs.T
+        d2 = (V ** 2).sum(axis=1)[:, None] - projection ** 2
+        j = np.argmin(d2, axis=1)
+        return j, np.sqrt(np.maximum(d2[np.arange(len(idx)), j], 0.0))
+
+    count = np.zeros(len(refs), dtype=int)
+    if chosen:
+        j_chosen, _ = associate(chosen)
+        np.add.at(count, j_chosen, 1)
+    j_rest, d_rest = associate(rest)
+    available = np.ones(len(rest), dtype=bool)
+    active = np.ones(len(refs), dtype=bool)
+    active[np.setdiff1d(np.arange(len(refs)), j_rest)] = False
+    picked = []
+    while len(picked) < k and active.any():
+        candidates = np.flatnonzero(active)
+        least = candidates[count[candidates] == count[candidates].min()]
+        j = int(rng.choice(least))
+        members = np.flatnonzero(available & (j_rest == j))
+        if len(members) == 0:
+            active[j] = False
+            continue
+        i = members[np.argmin(d_rest[members])] if count[j] == 0 else int(rng.choice(members))
+        picked.append(rest[i])
+        available[i] = False
+        count[j] += 1
+    return picked
+
+
+def select_by_reference(F, CV, anchors, n, refs, rng):
+    """Like select_by_fronts, but the first front that does not fit is truncated by
+    NSGA-III niching on the reference directions refs (unit rows, normalized
+    objectives) instead of the angular k-NN truncation. Anchors are protected in the
+    same way.
+    """
+    if n <= 0 or len(F) == 0:
+        return []
+    rank = constrained_fronts(F, CV)
+    ideal, scale = normalization(F, CV, front=(rank == 0))
+    F_normalized = (F - ideal) / scale
+    chosen, r = [], 0
+    while len(chosen) < n:
+        front = np.flatnonzero(rank == r); r += 1
+        if len(front) == 0:
+            break
+        if len(chosen) + len(front) <= n:
+            chosen += [int(f) for f in front]
+            continue
+        on_front = set(int(f) for f in front)
+        protected = list(dict.fromkeys(chosen + [a for a in anchors if a in on_front]))
+        rest = [int(f) for f in front if int(f) not in set(protected)]
+        if len(protected) <= n:
+            chosen = protected + reference_niching(F_normalized, protected, rest, n - len(protected), refs, rng)
+        else:
+            group = np.array(protected + rest)
+            chosen = [int(i) for i in group[select_by_angle(F_normalized[group], list(range(len(protected))), n)]]
+    return chosen
+
+
+# ======================================================================================
 # Complete algorithm
 # ======================================================================================
 
@@ -639,8 +788,10 @@ class _Run:
     """
 
     def __init__(self, evaluate, n_obj, n_var, N, n_gen, seed, K, rho, p_random,
-                 phase1_fraction, table_offspring_fraction, axis_interval, callback):
+                 phase1_fraction, table_offspring_fraction, axis_interval, callback, phase2_mode="angular"):
         self.evaluate = evaluate
+        self.phase2_mode = phase2_mode
+        self.refs = self.next_refs_update = None
         self.n_obj, self.n_var, self.N = n_obj, n_var, N
         self.rho, self.p_random = rho, p_random
         self.phase1_fraction, self.table_offspring_fraction = phase1_fraction, table_offspring_fraction
@@ -899,6 +1050,18 @@ class _Run:
             if scores_R[best] < score((F_p[None] - ideal) / scale, np.array([CV_p]), w, self.rho)[0]:
                 self.permanent[p] = (R[1][best], R[2][best], R[0][best])
 
+    def reference_directions(self, S, table_best):
+        """Reference directions of the experimental phase 2, spanned by the corners in
+        the current normalization. The corners are the non-dominated points among the
+        permanent anchors and the best point of each table. Regenerated every
+        axis_interval of the budget, so that the niches stay stable between updates.
+        """
+        C_F = np.vstack([table_best[1]] + ([self.permanent_objectives()] if self.permanent else []))
+        C_CV = np.concatenate([table_best[2]] + ([np.array([p[1] for p in self.permanent])] if self.permanent else []))
+        corners = C_F[first_front(C_F, C_CV)]
+        ideal, scale = normalization(S[1], S[2])
+        return corner_reference_vectors((corners - ideal) / scale, self.N)
+
     def phase2_select_survivors(self, Q):
         """Selection of the N survivors: the best point of each table and the
         permanent anchors are protected.
@@ -910,7 +1073,13 @@ class _Run:
         position = {S[0][k].tobytes(): k for k in range(len(S[0]))}
         anchors = [position[x.tobytes()] for x in table_best[0]] + [position[p[2].tobytes()] for p in self.permanent]
         anchors = list(dict.fromkeys(anchors))
-        chosen = np.array(select_by_fronts(S[1], S[2], anchors, self.N))
+        if self.phase2_mode == "reference":
+            if self.refs is None or self.evaluations >= self.next_refs_update:
+                self.refs = self.reference_directions(S, table_best)
+                self.next_refs_update = self.evaluations + self.axis_interval * self.budget
+            chosen = np.array(select_by_reference(S[1], S[2], anchors, self.N, self.refs, self.rng))
+        else:
+            chosen = np.array(select_by_fronts(S[1], S[2], anchors, self.N))
         self.P = (S[0][chosen], S[1][chosen], S[2][chosen])
 
     # ----------------------------------------------------------------------------------
@@ -961,7 +1130,7 @@ def _bounds(value, n_var, name):
 
 def run(evaluate, n_obj, n_var, N, n_gen, seed=0, K=None, rho=0.1, p_random=0.1,
         phase1_fraction=0.7, table_offspring_fraction=0.1, axis_interval=0.1,
-        xl=0.0, xu=1.0, callback=None):
+        xl=0.0, xu=1.0, callback=None, phase2="angular"):
     """Run Corner Tables on a (possibly constrained) multi-objective problem.
 
     Parameters
@@ -998,6 +1167,13 @@ def run(evaluate, n_obj, n_var, N, n_gen, seed=0, K=None, rho=0.1, p_random=0.1,
     callback : callable, optional
         Called after every generation as ``callback(X, F, CV)`` with the current
         population (union of the tables in phase 1, main population in phase 2).
+    phase2 : {"angular", "reference"}, optional
+        Survivor selection of phase 2. ``"angular"`` (default) is the angular k-NN
+        truncation described in the documentation. ``"reference"`` is experimental:
+        NSGA-III niching on reference directions spread over the region spanned by
+        the corners found (the non-dominated points among the permanent
+        anchors and the best point of each table), regenerated every
+        ``axis_interval`` of the budget.
 
     Returns
     -------
@@ -1012,6 +1188,8 @@ def run(evaluate, n_obj, n_var, N, n_gen, seed=0, K=None, rho=0.1, p_random=0.1,
     _check_parameters(n_obj, n_var, N, n_gen, K, rho, p_random, phase1_fraction,
                       table_offspring_fraction, axis_interval)
     n_obj, n_var, N, n_gen = int(n_obj), int(n_var), int(N), int(n_gen)
+    if phase2 not in ("angular", "reference"):
+        raise ValueError('phase2 must be "angular" or "reference"')
     lower, upper = _bounds(xl, n_var, "xl"), _bounds(xu, n_var, "xu")
     if np.any(upper <= lower):
         raise ValueError("xu must be strictly greater than xl")
@@ -1041,7 +1219,7 @@ def run(evaluate, n_obj, n_var, N, n_gen, seed=0, K=None, rho=0.1, p_random=0.1,
             callback(to_bounds(X01), F, CV)
 
     search = _Run(evaluate_unit, n_obj, n_var, N, n_gen, seed, K, rho, p_random,
-                  phase1_fraction, table_offspring_fraction, axis_interval, user_callback)
+                  phase1_fraction, table_offspring_fraction, axis_interval, user_callback, phase2)
     search.initialize()
     search.phase1()
     search.transition()
