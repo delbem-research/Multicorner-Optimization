@@ -39,3 +39,17 @@ def test_invalid_duplicate_angle():
     evaluate, n_var = dtlz2(3)
     with pytest.raises(ValueError):
         mc.run(evaluate, 3, n_var, N=20, n_gen=5, duplicate_angle=-1)
+
+
+def test_adaptive_phase1_ends_earlier():
+    evaluate, n_var = dtlz2(3)
+    fixed = mc.run(evaluate, 3, n_var, N=91, n_gen=300, seed=2, duplicate_angle=5.0)
+    adaptive = mc.run(evaluate, 3, n_var, N=91, n_gen=300, seed=2, duplicate_angle=5.0, phase1_patience=3)
+    assert adaptive.info["phase1_end"] < fixed.info["phase1_end"]
+    assert adaptive.info["evaluations"] <= 91 * 301
+
+
+def test_phase1_patience_requires_duplicate_angle():
+    evaluate, n_var = dtlz2(3)
+    with pytest.raises(ValueError):
+        mc.run(evaluate, 3, n_var, N=20, n_gen=5, phase1_patience=2)

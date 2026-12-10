@@ -689,10 +689,12 @@ class _Run:
 
     def __init__(self, evaluate, n_obj, n_var, N, n_gen, seed, K, rho, p_random,
                  phase1_fraction, table_offspring_fraction, axis_interval, callback,
-                 transition_mode="discard", duplicate_angle=None):
+                 transition_mode="discard", duplicate_angle=None, phase1_patience=None):
         self.evaluate = evaluate
         self.transition_mode = transition_mode
         self.duplicate_angle = duplicate_angle
+        self.phase1_patience = phase1_patience
+        self.duplicate_streak = 0
         self.n_obj, self.n_var, self.N = n_obj, n_var, N
         self.rho, self.p_random = rho, p_random
         self.phase1_fraction, self.table_offspring_fraction = phase1_fraction, table_offspring_fraction
@@ -792,6 +794,8 @@ class _Run:
 
     def phase1(self):
         """Repeat the four steps while the next generation fits in phase1_fraction.
+        With phase1_patience, stop earlier, as soon as phase1_patience tables in a
+        row converge to corners that already have an anchor.
 
         Each generation costs (K + 1) * mu evaluations.
         """
@@ -802,6 +806,10 @@ class _Run:
             # Per-generation record, used for instance by the moeabench integration.
             if self.callback is not None:
                 self.callback(*union(*self.table_members()))
+            # Adaptive end: the last phase1_patience converged tables only found
+            # corners that already had an anchor.
+            if self.phase1_patience is not None and self.duplicate_streak >= self.phase1_patience:
+                break
         self.phase1_end = self.evaluations
 
     def step1_offspring(self):
@@ -870,7 +878,9 @@ class _Run:
                     if duplicate is None:
                         self.permanent.append(holder)
                         self.permanent_directions.append(direction)
+                        self.duplicate_streak = 0
                     else:
+                        self.duplicate_streak += 1
                         # Same corner as an existing anchor: no new anchor. The holder
                         # replaces it only if it is better along the anchor's direction.
                         w_d = self.permanent_directions[duplicate]
@@ -1032,7 +1042,8 @@ def _bounds(value, n_var, name):
 
 def run(evaluate, n_obj, n_var, N, n_gen, seed=0, K=None, rho=0.1, p_random=0.1,
         phase1_fraction=0.7, table_offspring_fraction=0.1, axis_interval=0.1,
-        xl=0.0, xu=1.0, callback=None, transition="discard", duplicate_angle=None):
+        xl=0.0, xu=1.0, callback=None, transition="discard", duplicate_angle=None,
+        phase1_patience=None):
     """Run Corner Tables on a (possibly constrained) multi-objective problem.
 
     Parameters
@@ -1080,6 +1091,11 @@ def run(evaluate, n_obj, n_var, N, n_gen, seed=0, K=None, rho=0.1, p_random=0.1,
         permanent anchor does not fix a new one: it is released, and its point
         replaces the anchor only if it is better along the anchor's direction.
         ``None`` (default, the published behaviour) fixes every converged table.
+    phase1_patience : int, optional
+        Adaptive end of phase 1: phase 1 stops as soon as this many tables in a row
+        converge to corners that already have an anchor (still at most
+        ``phase1_fraction`` of the budget). Requires ``duplicate_angle``.
+        ``None`` (default, the published behaviour) always uses ``phase1_fraction``.
 
     Returns
     -------
@@ -1096,6 +1112,11 @@ def run(evaluate, n_obj, n_var, N, n_gen, seed=0, K=None, rho=0.1, p_random=0.1,
     n_obj, n_var, N, n_gen = int(n_obj), int(n_var), int(N), int(n_gen)
     if duplicate_angle is not None and not duplicate_angle >= 0:
         raise ValueError("duplicate_angle must be non-negative")
+    if phase1_patience is not None:
+        if duplicate_angle is None:
+            raise ValueError("phase1_patience requires duplicate_angle")
+        if int(phase1_patience) < 1:
+            raise ValueError("phase1_patience must be at least 1")
     if transition not in ("discard", "replace"):
         raise ValueError('transition must be "discard" or "replace"')
     lower, upper = _bounds(xl, n_var, "xl"), _bounds(xu, n_var, "xu")
@@ -1127,7 +1148,8 @@ def run(evaluate, n_obj, n_var, N, n_gen, seed=0, K=None, rho=0.1, p_random=0.1,
             callback(to_bounds(X01), F, CV)
 
     search = _Run(evaluate_unit, n_obj, n_var, N, n_gen, seed, K, rho, p_random,
-                  phase1_fraction, table_offspring_fraction, axis_interval, user_callback, transition, duplicate_angle)
+                  phase1_fraction, table_offspring_fraction, axis_interval, user_callback, transition, duplicate_angle,
+                  phase1_patience)
     search.initialize()
     search.phase1()
     search.transition()
