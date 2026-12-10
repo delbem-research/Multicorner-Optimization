@@ -8,49 +8,74 @@ corners (normalized objectives; a corner counts as found within 0.02):
 - **precision**: fraction of the anchors within 0.02 of a reference corner;
 - **distinct**: anchors left after merging those closer than 0.02.
 
-It also compares the two transitions, `transition="discard"` (the published behaviour) and
-`transition="replace"` (a dominated anchor is replaced by the non-dominated point that
-dominates it with the lowest score along its direction), on the final population.
+Configurations compared (`CONFIGS` in `diagnose.py`):
 
-Run with `python diagnose.py 15 2` (15 seeds, 2 processes). DTLZ1, IDTLZ1 and MaF2 are
+- **published**: `transition="discard"`, `duplicate_angle=None`;
+- **replace**: `transition="replace"` (a dominated anchor is replaced by the non-dominated
+  point that dominates it with the lowest score along its direction);
+- **no duplicates**: `duplicate_angle=5` (a table that converges within 5 degrees of an
+  existing anchor is released without fixing a new one; its point replaces the anchor if it is
+  better along the anchor's direction);
+- **no dup. + replace**: both.
+
+Run with `python diagnose.py 15 2` (15 seeds, 2 processes); a third argument selects
+configurations, e.g. `published,replace`. DTLZ1, IDTLZ1 and MaF2 are
 reimplemented in `problems_extra.py` from PlatEMO's definitions.
 
 ## Results (medians over 15 seeds)
 
-| Problem | Stage | Anchors | Distinct | Recall | Precision |
-| --- | --- | --- | --- | --- | --- |
-| DTLZ1 | end of phase 1 | 9 | 6 | 0.67 | 0.56 |
-| DTLZ1 | after discard | 7 | 5 | 0.67 | 0.50 |
-| DTLZ1 | after replace | 8 | 6 | 0.67 | 0.58 |
-| DTLZ2 | end of phase 1 | 19 | 4 | 1.00 | 0.92 |
-| DTLZ2 | after discard | 5 | 4 | 0.67 | 0.67 |
-| DTLZ2 | after replace | 6 | 4 | 1.00 | 0.75 |
-| IDTLZ1 | end of phase 1 | 7 | 5 | 0.67 | 0.57 |
-| IDTLZ1 | after discard | 4 | 3 | 0.33 | 0.50 |
-| IDTLZ1 | after replace | 5 | 4 | 1.00 | 0.71 |
-| MaF2 | end of phase 1 | 13 | 5 | 1.00 | 0.92 |
-| MaF2 | after discard | 8 | 4 | 1.00 | 0.88 |
-| MaF2 | after replace | 8 | 5 | 1.00 | 0.88 |
-| DTLZ8 | end of phase 1 | 5 | 4 | 0.00 | 0.00 |
-| DTLZ8 | after discard | 5 | 4 | 0.00 | 0.00 |
-| DTLZ8 | after replace | 5 | 4 | 0.00 | 0.00 |
+Permanent anchors at the end of phase 1 ("phase 1") and after the transition ("after"):
 
-Final population, discard vs replace: no significant difference in IGD+, HV or corners found
-on any of the five problems (all p > 0.2).
+| Problem | Configuration | Stage | Anchors | Distinct | Recall | Precision |
+| --- | --- | --- | --- | --- | --- | --- |
+| DTLZ1 | published | phase 1 | 9 | 6 | 0.67 | 0.56 |
+| DTLZ1 | published | after | 7 | 5 | 0.67 | 0.50 |
+| DTLZ1 | replace | after | 8 | 6 | 0.67 | 0.58 |
+| DTLZ1 | no duplicates | phase 1 | 4 | 4 | 0.67 | 0.50 |
+| DTLZ1 | no duplicates | after | 3 | 3 | 0.33 | 0.50 |
+| DTLZ1 | no dup. + replace | after | 4 | 4 | 0.67 | 0.67 |
+| DTLZ2 | published | phase 1 | 19 | 4 | 1.00 | 0.92 |
+| DTLZ2 | published | after | 5 | 4 | 0.67 | 0.67 |
+| DTLZ2 | replace | after | 6 | 4 | 1.00 | 0.75 |
+| DTLZ2 | no duplicates | phase 1 | 4 | 4 | 1.00 | 0.75 |
+| DTLZ2 | no duplicates | after | 2 | 2 | 0.33 | 0.50 |
+| DTLZ2 | no dup. + replace | after | 4 | 4 | 1.00 | 0.75 |
+| IDTLZ1 | published | phase 1 | 7 | 5 | 0.67 | 0.57 |
+| IDTLZ1 | published | after | 4 | 3 | 0.33 | 0.50 |
+| IDTLZ1 | replace | after | 5 | 4 | 1.00 | 0.71 |
+| IDTLZ1 | no duplicates | phase 1 | 4 | 4 | 0.67 | 0.50 |
+| IDTLZ1 | no duplicates | after | 2 | 2 | 0.33 | 0.33 |
+| IDTLZ1 | no dup. + replace | after | 4 | 4 | 1.00 | 0.60 |
+| MaF2 | published | phase 1 | 13 | 5 | 1.00 | 0.92 |
+| MaF2 | published | after | 8 | 4 | 1.00 | 0.88 |
+| MaF2 | replace | after | 8 | 5 | 1.00 | 0.88 |
+| MaF2 | no duplicates | phase 1 | 5 | 4 | 1.00 | 0.88 |
+| MaF2 | no duplicates | after | 4 | 3 | 0.75 | 0.80 |
+| MaF2 | no dup. + replace | after | 5 | 4 | 1.00 | 0.86 |
+| DTLZ8 | published | phase 1 | 5 | 4 | 0.00 | 0.00 |
+| DTLZ8 | no duplicates | phase 1 | 3 | 3 | 0.00 | 0.00 |
+| DTLZ8 | any | after | 3-5 | 3-4 | 0.00 | 0.00 |
+
+Final population: no configuration differs significantly from the published one on IGD+
+(all p > 0.05). The closest are DTLZ2 with "no dup. + replace" (IGD+ 0.0256 vs 0.0261,
+p = 0.056) and MaF2 with "no dup. + replace" (HV 0.6850 vs 0.6866, p = 0.042, worse; one
+test among forty, without correction for multiple comparisons).
 
 ## Reading
 
-- **The transition fix works but does not change the final results.** With "replace", the
-  anchors after the transition keep the corners that "discard" loses (recall on IDTLZ1 0.33 ->
-  1.00, on DTLZ2 0.67 -> 1.00). On these problems phase 2 keeps those corners in the
-  population anyway, so IGD+, HV and corners found do not change.
-- **Duplicates.** On DTLZ2, 19 anchors are fixed for 4 distinct points (MaF2: 13 for 5).
-  Released tables go back to corners already fixed.
-- **Anchors that stop short of the corner.** On IDTLZ1 the recall is 0.67 at 0.02 but 1.00 at
-  0.05; on DTLZ8 it is 0 at 0.05 and 0.33 at 0.1 (for example, an anchor at (0.03, 0.03, 0.91)
-  for the corner (0, 0, 1)). The convergence test fixes the anchor before the table reaches the
-  corner, mostly on the constrained and multimodal problems.
-- **A corner never found.** On DTLZ1 one corner is missing even at 0.1: a convergence problem
-  of the multimodal distance function.
-- **Spurious anchors.** Precision below 1 (DTLZ1 0.56, IDTLZ1 0.57) means anchors fixed away
-  from any corner, such as (0.25, 0.38, 0.26) on DTLZ8.
+- **The replacing transition keeps the corners that "discard" loses** (recall after the
+  transition: IDTLZ1 0.33 -> 1.00, DTLZ2 0.67 -> 1.00), but the final population does not
+  change: phase 2 keeps those corners anyway on these problems.
+- **Not fixing duplicates removes most anchors** (DTLZ2 19 -> 4, MaF2 13 -> 5, DTLZ1 9 -> 4)
+  without losing corners at the end of phase 1. **But it needs the replacing transition**:
+  with "discard", each corner has a single anchor, so when that anchor is dominated the corner
+  is lost (recall after the transition on DTLZ2 drops to 0.33). The duplicates were working as
+  backups. With "replace", recall after the transition is as good as or better than the
+  published configuration everywhere.
+- **Neither change alters the final results**, because phase 1 still lasts 70% of the budget:
+  the evaluations saved by not fixing duplicates are not given to anything else. An adaptive
+  end of phase 1 (for example, when released tables only find corners that already exist)
+  would turn this into budget for phase 2.
+- **Open problems of phase 1**: anchors that stop short of the corner (DTLZ8 recall 0 at 0.05;
+  an anchor at (0.03, 0.03, 0.91) for the corner (0, 0, 1)); one DTLZ1 corner never found;
+  spurious anchors far from any corner (precision 0.5-0.6 on DTLZ1 and IDTLZ1).

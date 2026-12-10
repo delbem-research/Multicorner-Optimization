@@ -689,9 +689,10 @@ class _Run:
 
     def __init__(self, evaluate, n_obj, n_var, N, n_gen, seed, K, rho, p_random,
                  phase1_fraction, table_offspring_fraction, axis_interval, callback,
-                 transition_mode="discard"):
+                 transition_mode="discard", duplicate_angle=None):
         self.evaluate = evaluate
         self.transition_mode = transition_mode
+        self.duplicate_angle = duplicate_angle
         self.n_obj, self.n_var, self.N = n_obj, n_var, N
         self.rho, self.p_random = rho, p_random
         self.phase1_fraction, self.table_offspring_fraction = phase1_fraction, table_offspring_fraction
@@ -863,11 +864,30 @@ class _Run:
                 # becomes a permanent anchor, with a fixed direction, and the table is
                 # released to another region.
                 if not (angle_rose or score_improved):
-                    self.permanent.append(holder)
                     ideal_n, scale_n = norm
-                    self.permanent_directions.append(np.maximum(unit_vectors(np.maximum((holder[0][None] - ideal_n) / scale_n, 0))[0], 1e-6))
+                    direction = np.maximum(unit_vectors(np.maximum((holder[0][None] - ideal_n) / scale_n, 0))[0], 1e-6)
+                    duplicate = self.duplicate_of(direction)
+                    if duplicate is None:
+                        self.permanent.append(holder)
+                        self.permanent_directions.append(direction)
+                    else:
+                        # Same corner as an existing anchor: no new anchor. The holder
+                        # replaces it only if it is better along the anchor's direction.
+                        w_d = self.permanent_directions[duplicate]
+                        if point_score(holder, w_d, norm, rho) < point_score(self.permanent[duplicate], w_d, norm, rho):
+                            self.permanent[duplicate] = holder
                     self.history[k] = []
                     self.free.add(k)
+
+    def duplicate_of(self, direction):
+        """Index of the permanent anchor whose direction is within duplicate_angle
+        degrees of direction, or None (always None when duplicate_angle is None)."""
+        if self.duplicate_angle is None or not self.permanent_directions:
+            return None
+        D = unit_vectors(np.array(self.permanent_directions))
+        a = angles(unit_vectors(direction[None]), D)[0]
+        i = int(np.argmin(a))
+        return i if np.degrees(a[i]) < self.duplicate_angle else None
 
     # ----------------------------------------------------------------------------------
     # Transition
@@ -1012,7 +1032,7 @@ def _bounds(value, n_var, name):
 
 def run(evaluate, n_obj, n_var, N, n_gen, seed=0, K=None, rho=0.1, p_random=0.1,
         phase1_fraction=0.7, table_offspring_fraction=0.1, axis_interval=0.1,
-        xl=0.0, xu=1.0, callback=None, transition="discard"):
+        xl=0.0, xu=1.0, callback=None, transition="discard", duplicate_angle=None):
     """Run Corner Tables on a (possibly constrained) multi-objective problem.
 
     Parameters
@@ -1055,6 +1075,11 @@ def run(evaluate, n_obj, n_var, N, n_gen, seed=0, K=None, rho=0.1, p_random=0.1,
         the published evaluation) drops it. ``"replace"`` replaces it by the point
         that dominates it with the lowest score along its direction, so that the
         corner stays protected in phase 2.
+    duplicate_angle : float, optional
+        Angle, in degrees, below which a table that converges next to an existing
+        permanent anchor does not fix a new one: it is released, and its point
+        replaces the anchor only if it is better along the anchor's direction.
+        ``None`` (default, the published behaviour) fixes every converged table.
 
     Returns
     -------
@@ -1069,6 +1094,8 @@ def run(evaluate, n_obj, n_var, N, n_gen, seed=0, K=None, rho=0.1, p_random=0.1,
     _check_parameters(n_obj, n_var, N, n_gen, K, rho, p_random, phase1_fraction,
                       table_offspring_fraction, axis_interval)
     n_obj, n_var, N, n_gen = int(n_obj), int(n_var), int(N), int(n_gen)
+    if duplicate_angle is not None and not duplicate_angle >= 0:
+        raise ValueError("duplicate_angle must be non-negative")
     if transition not in ("discard", "replace"):
         raise ValueError('transition must be "discard" or "replace"')
     lower, upper = _bounds(xl, n_var, "xl"), _bounds(xu, n_var, "xu")
@@ -1100,7 +1127,7 @@ def run(evaluate, n_obj, n_var, N, n_gen, seed=0, K=None, rho=0.1, p_random=0.1,
             callback(to_bounds(X01), F, CV)
 
     search = _Run(evaluate_unit, n_obj, n_var, N, n_gen, seed, K, rho, p_random,
-                  phase1_fraction, table_offspring_fraction, axis_interval, user_callback, transition)
+                  phase1_fraction, table_offspring_fraction, axis_interval, user_callback, transition, duplicate_angle)
     search.initialize()
     search.phase1()
     search.transition()
